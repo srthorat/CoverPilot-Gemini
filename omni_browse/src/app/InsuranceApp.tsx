@@ -19,6 +19,7 @@ import { CLIENT_REVIEW_TIMEOUT_MS, reviewFailureMessage } from '@/lib/guardian-t
 
 const IDLE_DISCONNECT_MS = 180_000; // the live voice session ends after 3 minutes without speech, a click or a key press
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { guidanceToReplay, languageSwitchLine } from '@/lib/guidance-replay';
 import { VoiceAgentClient, type AgentEvent, type AgentAction, type VoicePersona, type EnglishAccent, type CaseRecord } from '@/lib/voice-client';
 import { MaskedIdField, maskAadhaar, maskPan, maskMobile } from '@/components/MaskedIdField';
 import { PresenterPanel, describeFieldAction, type SessionStats, type TurnRecord, type TurnMarks } from '@/components/PresenterPanel';
@@ -938,14 +939,21 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     }, 7000);
   };
 
-  // Re-play guidance when language is changed
+  // Language changed mid-session: the agent switches its ASR bias, voice and prompt language; the first thing the
+  // customer hears names the step they are on, in the new language. Field guidance is replayed only if it belongs to
+  // this step and was spoken moments ago (a stale step-1 item used to be replayed on any step).
   const handleLanguageChange = (newLang: 'en' | 'hi' | 'mr') => {
     setSelectedLanguage(newLang);
-    if (isCoBrowsingConnected) {
-      triggerFieldGuidance(activeGuidanceKey, newLang);
-      // The agent restarts its Meta ASR session with the new language bias.
-      agentRef.current?.setLanguage(newLang);
-    }
+    if (!isCoBrowsingConnected) return;
+    agentRef.current?.setLanguage(newLang);
+    const line = languageSwitchLine(newLang, activeStep);
+    speakText(line, newLang);
+    setChatMessages((prev) => [
+      ...prev,
+      { sender: 'agent', text: `[${newLang.toUpperCase()}] ${line}`, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) },
+    ]);
+    const key = guidanceToReplay(activeGuidanceKey, activeStep, lastGuidanceRef.current.at, Date.now());
+    if (key) triggerFieldGuidance(key, newLang);
   };
 
   // User Interaction Trigger: Guidance is dispatched on-demand when user clicks, changes language, or speaks

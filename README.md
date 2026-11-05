@@ -80,7 +80,7 @@ The loop is: **build the application → get the proposed policy → review it i
 
 | Capability | Detail |
 |---|---|
-| Live regional voice | Streaming recognition, Silero VAD, Smart Turn v3, barge-in; replies in the customer's language; a short parallel acknowledgement so the first words arrive in ~3 s; typed text goes through the same pipeline. |
+| Live regional voice | Streaming recognition, Silero VAD, Smart Turn v3, barge-in; replies in the customer's language; a short parallel acknowledgement so the first words arrive in ~3 s; typed text goes through the same pipeline. Switching language mid-session keeps the step: the agent says, in the new language, which step the customer is on, and field guidance is replayed only for a field on that step. |
 | Dual-cursor co-browsing | Typed, allow-listed actions (`fill`, `select`, `ladder`, `cover`, `nominate`, `navigate`, `ui`, `escalate`); the customer can pause sharing or revoke control at any time. |
 | Documents never overwrite typed answers | A scanned card fills only empty fields; a difference becomes a discrepancy card. |
 | Blur-first identity shield | The sharp card never leaves the page. Blurred copies go to SAM 3.1 and Muse Spark to locate photo, signature, QR and ID numbers; the browser pixelates those regions and only the redacted image is read. Aadhaar and PAN numbers are never returned; the customer types them. |
@@ -130,7 +130,7 @@ A real customer with think time and a human reading pace will take longer; this 
 | Page under load | 214 requests/s at 100 concurrent; vault and rate limits held |
 | Identity shield on 14 fictional card layouts (bilingual, rotated, low/high resolution, phone photos, PDFs, three payslips) | No number left readable without being caught: 11 clean, 1 PDF refused with a retake message, 2 payslips still readable but detected by the leak probe and the scan not used |
 | Prompt injection (hostile text in a document) | 9 of 9 live cases did not steer the agent; the same 9 passed with the prompt rule removed, so the rule is defence in depth |
-| Unit tests | 104 (web) + 283 (voice agent), run in CI on every push |
+| Unit tests | 112 (web) + 283 (voice agent), run in CI on every push |
 
 ## Architecture
 

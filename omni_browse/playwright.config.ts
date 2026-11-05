@@ -13,8 +13,8 @@ const browser = (process.env.BROWSER || 'chromium') as 'chromium' | 'firefox' | 
 // (launches its own WebKit and Chromium with phone descriptors) and `e2e/a11y.spec.ts` (axe, Chromium).
 // `e2e/shield.spec.ts` measures the ID privacy shield on the synthetic cards (needs the own-file image; see the spec).
 const named = process.argv.join(' ');
-const testMatch = /voice\.spec|rehearsal\.spec|capacity\.spec|language\.spec|speech-hi-mr\.spec/.test(named)
-  ? /(voice|rehearsal|capacity|language|speech-hi-mr)\.spec\.ts/
+const testMatch = /voice\.spec|rehearsal\.spec|capacity\.spec|language\.spec|language-switch\.spec|speech-hi-mr\.spec/.test(named)
+  ? /(voice|rehearsal|capacity|language|language-switch|speech-hi-mr)\.spec\.ts/
   : /crossbrowser\.spec|mobile\.spec|a11y\.spec|shield\.spec/.test(named)
   ? /(crossbrowser|mobile|a11y|shield)\.spec\.ts/
   : /acceptance\.spec\.ts/;
