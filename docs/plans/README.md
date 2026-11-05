@@ -8,5 +8,6 @@ Plans, in reading order:
 2. [platform-generalisation.md](platform-generalisation.md): the domain-pack boundary that turns the insurance product into a platform, the adapter SDK for existing forms, roles as packs, channels.
 3. [spec-disclosure-companion-and-claims-guardian.md](spec-disclosure-companion-and-claims-guardian.md): the next two agents.
 4. [market-readiness.md](market-readiness.md): evidence, privacy, regulatory position, pilot, scale, security, cost, sequence.
+5. [world-class-bar.md](world-class-bar.md): the bar above market-ready: outcomes, audit-grade evidence, a one-page trust policy, privacy to GDPR grade, utility-grade reliability, accessibility, security certification, platform quality, product feel.
 
 First engineering milestone: provider adapters for the Next.js routes (OCR, ID location, box agreement, policy card) on `gemini-3.8-flash` with `gemini-3.6-flash` as the second vote, with the identity-shield measurements re-run and published.
