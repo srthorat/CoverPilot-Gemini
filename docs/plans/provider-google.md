@@ -2,6 +2,17 @@
 
 Written 6 Nov 2026. Meta's models were the hackathon's constraint, not the product's. The production provider will be Google, hosted only, under one project and one credential: a Gemini Live model for the voice loop and Gemini, Imagen and Google's vision and speech services for the rest. No self-hosted models. Model names below use the identifiers the user gave ("Gemini 3.8 Live"); the exact IDs are confirmed against Google's model list at build time, since names and versions change.
 
+## 0. Decision: what ships when
+
+| Phase | Models | Why |
+|---|---|---|
+| **Launch** | `gemini-3.8-live`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.1-flash-image` | Voice is the product (Live). Documents need a request-response vision model with strict JSON and page numbers (Flash). The independent side must be a different model (3.6 Flash). The policy card is one cheap call per application and already built, so it ports for free. |
+| **With the Companion, Policy Vault and Claims Guardian** | add `gemini-embedding-2` | BM25 is enough for 230 passages per role. It stops being enough when the index holds an insurer's product documents, 60-page policies and claim letters per customer; that is when hybrid retrieval earns its place. |
+| **Only if the explainer-clip feature is built** | add `gemini-omni-1.2-flash` | Nothing in the application or review loop needs generated video. Demo and marketing films are made by hand. A personalised 15-second policy explainer is a feature to validate with customers first. |
+| **Never by default** | `gemini-4-argon` | Escalation for a low-confidence review only, enabled after measurement. |
+
+Four models at launch is the optimised set; three would mean dropping the policy card, which saves almost nothing.
+
 ## 1. Model by model: the minimum set (IDs verified against the Gemini API model list and the Vertex AI model page on 6 Nov 2026)
 
 Rule: one primary model family for everything the acting agent does, one different and cheaper-tier model for everything that checks the acting agent, one image model and one video-generation model because the Live model cannot draw or film, and one embedding model for the knowledge-base service. Nothing else unless it earns its place.
@@ -56,9 +67,14 @@ Gemini Live is billed per audio minute in and out plus text tokens; Gemini Flash
 
 Alongside the domain pack (platform-generalisation.md), a **provider pack**: one adapter per role (live voice, text reasoning, vision, judge, reviewer, image, TTS, transcription) behind the interfaces the runtime already uses. The OpenAI-compatible client that reaches Meta today is one implementation; Google is the second. Rules that stay provider-independent are enforced above the adapters: allow-list, judge, Confirm, masking, citation checks.
 
-## 7. Order of work
+## 7. Order of work, with what comes next for CoverPilot
 
-1. Provider adapters: Gemini text and vision for the Next.js routes (OCR, locate-ids, SAM-equivalent, policy card) behind the existing shape validators; re-run the identity-shield measurements with Gemini as the reader and publish. Two weeks.
-2. Reviewer and judge on `gemini-3.6-flash` with the existing planted-issue set and the new scorecard, on 4-page and 60-page policies; README wording for the independence claim updated. One to two weeks.
-3. Voice agent on Gemini Live in Pipecat: typed actions as function calls, judge on Flash, screen state as context updates; acceptance suite green; latency and language quality re-measured. Three to four weeks.
-4. Remove the Meta adapter from the default build but keep it as a provider pack for the hackathon record and for any customer who prefers it.
+**Phase 1, the port (6 to 8 weeks).** Provider adapters for the Next.js routes on `gemini-3.8-flash` with the identity-shield measurements re-run and published; reviewer and judge on `gemini-3.6-flash` with the planted-issue scorecard on 4-page and 60-page policies; the voice agent on `gemini-3.8-live` in Pipecat with typed actions as function calls and screen state as context updates; acceptance suite green; latency and Hindi and Marathi quality re-measured and published; Meta kept as a provider pack for the record. In parallel: processor terms, DPDP record, counsel review (market-readiness.md).
+
+**Phase 2, the relationship (6 to 8 weeks).** Disclosure Companion in Step 4; Policy Vault with hash-chained records; the knowledge-base service on `gemini-embedding-2` with hybrid retrieval; the evaluation agent that runs the scorecards nightly; the human baseline and the plain-prompt comparison published.
+
+**Phase 3, the claim (6 to 8 weeks).** Claims Guardian with the rules module reviewed by counsel; the phone line on `gemini-3.8-live` over a telephony bridge; WhatsApp voice notes and photos as the asynchronous channel.
+
+**Phase 4, the platform (8 to 12 weeks).** The domain-pack boundary extracted under the insurance product; the loan-and-KYC pack as the second domain; the adapter SDK proven on one external form; the Mis-selling Guard as the reviewer pointed at the sales transcript; the Condition Seal on video input for motor and home; the MCP server over the typed actions.
+
+Throughout: the pilot with one insurer starts as soon as Phase 1 and the counsel review are done; Phases 2 to 4 are reordered by what the pilot asks for.
