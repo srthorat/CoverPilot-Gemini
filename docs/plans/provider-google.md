@@ -2,22 +2,24 @@
 
 Written 6 Nov 2026. Meta's models were the hackathon's constraint, not the product's. The production provider will be Google, hosted only, under one project and one credential: a Gemini Live model for the voice loop and Gemini, Imagen and Google's vision and speech services for the rest. No self-hosted models. Model names below use the identifiers the user gave ("Gemini 3.8 Live"); the exact IDs are confirmed against Google's model list at build time, since names and versions change.
 
-## 1. Model by model (IDs verified against the Gemini API model list and the Vertex AI model page on 6 Nov 2026)
+## 1. Model by model: the minimum set (IDs verified against the Gemini API model list and the Vertex AI model page on 6 Nov 2026)
 
-| Role | Meta model today | Google model ID | Notes |
-|---|---|---|---|
-| Live voice agent: OmniCB spoken turns, barge-in, typed actions as tool calls | `muse-voice-transcribe-1.0` + `muse-spark-1.3` + Google Cloud TTS | **`gemini-3.8-live`** (GA on Vertex AI; "new" on the Gemini API) | Speech to speech in one session. `gemini-3.8-live-extended-thinking` exists for turns that need more background reasoning; not the default, it costs latency. |
-| On-screen transcript, typed-text path, phone line, WhatsApp voice notes | `muse-voice-transcribe-1.0` | **`gemini-3.5-transcribe-live`** (streaming) and **`gemini-3.5-transcribe`** (files) | Language detection, diarisation, word timestamps. |
-| Actor-side reading: redacted ID copies, salary slips, policy text extraction, the Companion's item extraction | `muse-spark-1.3` | **`gemini-3.8-flash`** (GA) | Multimodal, long context. The same model family as the live agent, so the actor side is one family. |
-| Locate photo, signature and QR, and the ID-number boxes, on blurred copies | `sam-3.1` + `muse-spark-1.3` | **`gemini-3.8-flash`** with bounding-box and segmentation-mask output, and **`gemini-3.6-flash`** as the second voter | No separate segmentation model is in the catalogue; Gemini returns boxes and masks natively. Keep the two-of-three agreement: two prompts on 3.8 Flash plus one on 3.6 Flash, a box kept only where two agree. Re-measure the blur thresholds with these readers. |
-| Independent reviewer: Integrity Guardian now, Claims Guardian next | `muse-spark-open-1026` on Modal | **`gemini-4-argon`** (flagship, 1M-token context, GA) | A different model from the actor. A 60-page policy fits in one call with page citations. No endpoint to keep warm. |
-| Judge of every action (the Wonder role) | `muse-wonder-1.0` | **`gemini-3.6-flash`** (GA, previous generation) | Different model and generation from the actor; refuse-only verdict schema; sees the screen state and the action, never the actor's reasoning. `gemini-3.5-flash-lite` if the judge cost matters at volume. |
-| Policy summary card | `muse-image-1.0` | **`gemini-3.1-flash-image`** (Nano Banana 2, GA); `gemini-nano-banana-2.1` once it is past "new" | Imagen 4 (`imagen-4.0-generate`) is shut down. |
-| Guardian read-back, narration, phone-line voice | Google Cloud Text-to-Speech, Chirp 3 HD voices (`en-IN-Chirp3-HD-Aoede`, `en-IN-Chirp3-HD-Charon`) | Keep **Cloud TTS Chirp 3 HD** now: 11 Indian locales (en-IN, hi-IN, mr-IN, bn-IN, gu-IN, kn-IN, ml-IN, ta-IN, te-IN, ur-IN, pa-IN preview), 30 voices. Evaluate **`gemini-3.8-flash-lite-tts`** for cost and **`gemini-3.8-flash-tts`** for quality | The live agent's own voice comes from `gemini-3.8-live`; TTS is for the non-live paths. |
-| Knowledge retrieval, only if the corpus outgrows BM25 | BM25 over passages | **`gemini-embedding-2`** (multimodal) or `gemini-embedding-001` (text) | Not needed at today's 230 passages per role. |
-| Do not use | | `gemini-2.5-pro` and `gemini-2.5-flash` (deprecated, rerouted on 1 Dec 2026), `gemini-3-pro-preview` and `imagen-4.0-generate` (shut down), `gemini-3.1-flash-live-preview` (legacy) | Pin exact IDs in config; never a bare family name. |
+Rule: one primary model family for everything the acting agent does, one different model for everything that checks the acting agent. Nothing else unless it earns its place.
 
-**One credential.** Production runs on Vertex AI in one Google Cloud project with one service account (Application Default Credentials), which covers Gemini, Gemini Live, the image and TTS models, Cloud Text-to-Speech and Document AI if used. The Cloud TTS page documents ADC, not API keys, so a service account is the single credential that covers everything; a Gemini API key alone would not. Development can use a Gemini API key for the Gemini models only.
+| Model ID | Role | Replaces |
+|---|---|---|
+| **`gemini-3.8-live`** (primary, voice) | Both agents' spoken turns, in both directions: hears the customer, speaks the reply, handles barge-in, emits input and output transcripts for the on-screen text, calls the typed actions as tools. The Guardian's spoken walkthrough and questions run on the same session with the Guardian's prompt. | `muse-voice-transcribe-1.0`, the spoken part of `muse-spark-1.3`, Google Cloud TTS, the acknowledgement trick, the language guard |
+| **`gemini-3.8-flash`** (primary, text and vision) | Server-side work with no voice session: reading redacted ID copies and salary slips, locating photo, signature, QR and ID-number boxes on blurred copies (boxes and masks are native), extracting a policy or a letter into typed facts with page numbers, the Companion's item extraction. | `sam-3.1`, the document side of `muse-spark-1.3` |
+| **`gemini-4-argon`** (secondary, independent) | Everything that checks the primary: the Integrity Guardian and Claims Guardian review (1M-token context, a 60-page policy in one call), the judge of every applied action (refuse-only schema, sees only the screen state and the action), and the second vote in the two-of-three box agreement on ID documents. | `muse-spark-open-1026` on Modal, `muse-wonder-1.0` |
+| `gemini-3.1-flash-image` (optional) | The policy summary card. Cosmetic; drop it and the mapping is three models. | `muse-image-1.0` |
+
+Not used: transcription models (`gemini-3.5-transcribe*`), TTS models (`gemini-3.8-*-tts`, Cloud TTS Chirp 3 HD) except for recording demo narration outside the product, embeddings (BM25 is enough at 230 passages per role), `gemini-3.6-flash` and `gemini-3.5-flash-lite` (a cheaper judge is a later cost decision, not a design need), the deprecated `gemini-2.5-*` and the shut-down `gemini-3-pro-preview` and `imagen-4.0-generate`. Pin exact IDs in config; never a bare family name.
+
+Why the primary and the secondary must differ: the judge and the reviewer exist to catch the actor's mistakes, and a model does not reliably catch its own. Argon is also the stronger model, which is the right way round for a reviewer.
+
+Where the phone line fits later: `gemini-3.8-live` on a telephony bridge, same session type, no transcription or TTS model added.
+
+**One credential.** Vertex AI in one Google Cloud project with one service account (Application Default Credentials) covers all four models. Development can use a Gemini API key for the same four.
 
 ## 2. What the architecture keeps
 
