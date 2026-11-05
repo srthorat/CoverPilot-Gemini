@@ -1,0 +1,12 @@
+# CoverPilot on Google models: plans
+
+This repository is the Google-model line of CoverPilot. It starts from the hackathon build (Meta models, kept unchanged in the original repositories) and moves the model layer to Google, hosted only, under one project and one credential. The product rules do not change: typed, allow-listed actions verified by a second model and reverted on rejection; Confirm for material answers; identity documents blurred and redacted before any model sees them; a separate reviewer that cites pages and never changes the application.
+
+Plans, in reading order:
+
+1. [provider-google.md](provider-google.md): model-by-model mapping with exact IDs (`gemini-3.8-live`, `gemini-3.8-flash`, `gemini-4-argon`, `gemini-3.6-flash`, `gemini-3.5-transcribe-live`, `gemini-3.1-flash-image`, Cloud TTS Chirp 3 HD), what the speech-to-speech model changes, residency and terms, order of work.
+2. [platform-generalisation.md](platform-generalisation.md): the domain-pack boundary that turns the insurance product into a platform, the adapter SDK for existing forms, roles as packs, channels.
+3. [spec-disclosure-companion-and-claims-guardian.md](spec-disclosure-companion-and-claims-guardian.md): the next two agents.
+4. [market-readiness.md](market-readiness.md): evidence, privacy, regulatory position, pilot, scale, security, cost, sequence.
+
+First engineering milestone: provider adapters for the Next.js routes (OCR, ID location, box agreement, policy card) on `gemini-3.8-flash`, `gemini-3.6-flash` and `gemini-3.1-flash-image`, with the identity-shield measurements re-run and published.
