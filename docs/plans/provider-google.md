@@ -4,18 +4,19 @@ Written 6 Nov 2026. Meta's models were the hackathon's constraint, not the produ
 
 ## 1. Model by model: the minimum set (IDs verified against the Gemini API model list and the Vertex AI model page on 6 Nov 2026)
 
-Rule: one primary model family for everything the acting agent does, one different model for everything that checks the acting agent. Nothing else unless it earns its place.
+Rule: one primary model family for everything the acting agent does, one different and cheaper-tier model for everything that checks the acting agent, one image model because the Live model cannot draw. Nothing else unless it earns its place.
 
 | Model ID | Role | Replaces |
 |---|---|---|
 | **`gemini-3.8-live`** (primary, voice) | Both agents' spoken turns, in both directions: hears the customer, speaks the reply, handles barge-in, emits input and output transcripts for the on-screen text, calls the typed actions as tools. The Guardian's spoken walkthrough and questions run on the same session with the Guardian's prompt. | `muse-voice-transcribe-1.0`, the spoken part of `muse-spark-1.3`, Google Cloud TTS, the acknowledgement trick, the language guard |
 | **`gemini-3.8-flash`** (primary, text and vision) | Server-side work with no voice session: reading redacted ID copies and salary slips, locating photo, signature, QR and ID-number boxes on blurred copies (boxes and masks are native), extracting a policy or a letter into typed facts with page numbers, the Companion's item extraction. | `sam-3.1`, the document side of `muse-spark-1.3` |
-| **`gemini-4-argon`** (secondary, independent) | Everything that checks the primary: the Integrity Guardian and Claims Guardian review (1M-token context, a 60-page policy in one call), the judge of every applied action (refuse-only schema, sees only the screen state and the action), and the second vote in the two-of-three box agreement on ID documents. | `muse-spark-open-1026` on Modal, `muse-wonder-1.0` |
-| `gemini-3.1-flash-image` (optional) | The policy summary card. Cosmetic; drop it and the mapping is three models. | `muse-image-1.0` |
+| **`gemini-3.6-flash`** (secondary, independent) | Everything that checks the primary: the Integrity Guardian and Claims Guardian review, the judge of every applied action (refuse-only schema, sees only the screen state and the action), and the second vote in the two-of-three box agreement on ID documents. GA, previous generation, Flash pricing. | `muse-spark-open-1026` on Modal, `muse-wonder-1.0` |
+| **`gemini-3.1-flash-image`** (image) | The policy summary card. The Live model does not generate images. | `muse-image-1.0` |
+| `gemini-4-argon` (escalation only) | Not in the default path. Reserved for a review the secondary flags as low-confidence or for documents past the secondary's context, if that ever happens; measured before it is enabled. | |
 
-Not used: transcription models (`gemini-3.5-transcribe*`), TTS models (`gemini-3.8-*-tts`, Cloud TTS Chirp 3 HD) except for recording demo narration outside the product, embeddings (BM25 is enough at 230 passages per role), `gemini-3.6-flash` and `gemini-3.5-flash-lite` (a cheaper judge is a later cost decision, not a design need), the deprecated `gemini-2.5-*` and the shut-down `gemini-3-pro-preview` and `imagen-4.0-generate`. Pin exact IDs in config; never a bare family name.
+Not used: transcription models (`gemini-3.5-transcribe*`), TTS models (`gemini-3.8-*-tts`, Cloud TTS Chirp 3 HD) except for recording demo narration outside the product, embeddings (BM25 is enough at 230 passages per role), `gemini-3.5-flash-lite` (a cheaper judge is a later cost decision), the deprecated `gemini-2.5-*` (rerouted on 1 Dec 2026) and the shut-down `gemini-3-pro-preview` and `imagen-4.0-generate`. Pin exact IDs in config; never a bare family name.
 
-Why the primary and the secondary must differ: the judge and the reviewer exist to catch the actor's mistakes, and a model does not reliably catch its own. Argon is also the stronger model, which is the right way round for a reviewer.
+Why the primary and the secondary must differ: the judge and the reviewer exist to catch the actor's mistakes, and a model does not reliably catch its own. The secondary does not need to be the stronger model; it needs to be a different one with the document in front of it and code doing the comparisons, which is how the Guardian works today.
 
 Where the phone line fits later: `gemini-3.8-live` on a telephony bridge, same session type, no transcription or TTS model added.
 
@@ -47,7 +48,7 @@ Where the phone line fits later: `gemini-3.8-live` on a telephony bridge, same s
 
 ## 5. Cost
 
-Gemini Live is billed per audio minute in and out plus text tokens; Gemini Flash for extraction and judging is cheap per call; Gemini Pro for the review is per token with no warm endpoint to pay for, which removes the Modal fixed cost entirely. Compute the per-application figure from the same counts the presenter panel records now (about 11 reasoning calls, 3 judge calls, 2 vision calls, one review, 4 to 6 minutes of audio each way) against the current price sheet.
+Gemini Live is billed per audio minute in and out plus text tokens; Gemini Flash for extraction and judging is cheap per call; the review and the judge on `gemini-3.6-flash` are per token at Flash prices with no warm endpoint to pay for, which removes the Modal fixed cost entirely. Compute the per-application figure from the same counts the presenter panel records now (about 11 reasoning calls, 3 judge calls, 2 vision calls, one review, 4 to 6 minutes of audio each way) against the current price sheet.
 
 ## 6. Provider boundary in the code
 
@@ -56,6 +57,6 @@ Alongside the domain pack (platform-generalisation.md), a **provider pack**: one
 ## 7. Order of work
 
 1. Provider adapters: Gemini text and vision for the Next.js routes (OCR, locate-ids, SAM-equivalent, policy card) behind the existing shape validators; re-run the identity-shield measurements with Gemini as the reader and publish. Two weeks.
-2. Reviewer on Gemini Pro with the existing planted-issue set and the new scorecard, on 4-page and 60-page policies; README wording for the independence claim updated. One to two weeks.
+2. Reviewer and judge on `gemini-3.6-flash` with the existing planted-issue set and the new scorecard, on 4-page and 60-page policies; README wording for the independence claim updated. One to two weeks.
 3. Voice agent on Gemini Live in Pipecat: typed actions as function calls, judge on Flash, screen state as context updates; acceptance suite green; latency and language quality re-measured. Three to four weeks.
 4. Remove the Meta adapter from the default build but keep it as a provider pack for the hackathon record and for any customer who prefers it.
