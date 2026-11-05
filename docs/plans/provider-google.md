@@ -4,7 +4,7 @@ Written 6 Nov 2026. Meta's models were the hackathon's constraint, not the produ
 
 ## 1. Model by model: the minimum set (IDs verified against the Gemini API model list and the Vertex AI model page on 6 Nov 2026)
 
-Rule: one primary model family for everything the acting agent does, one different and cheaper-tier model for everything that checks the acting agent, one image model because the Live model cannot draw. Nothing else unless it earns its place.
+Rule: one primary model family for everything the acting agent does, one different and cheaper-tier model for everything that checks the acting agent, one image model and one video-generation model because the Live model cannot draw or film. Nothing else unless it earns its place.
 
 | Model ID | Role | Replaces |
 |---|---|---|
@@ -12,6 +12,7 @@ Rule: one primary model family for everything the acting agent does, one differe
 | **`gemini-3.8-flash`** (primary, text and vision) | Server-side work with no voice session: reading redacted ID copies and salary slips, locating photo, signature, QR and ID-number boxes on blurred copies (boxes and masks are native), extracting a policy or a letter into typed facts with page numbers, the Companion's item extraction. | `sam-3.1`, the document side of `muse-spark-1.3` |
 | **`gemini-3.6-flash`** (secondary, independent) | Everything that checks the primary: the Integrity Guardian and Claims Guardian review, the judge of every applied action (refuse-only schema, sees only the screen state and the action), and the second vote in the two-of-three box agreement on ID documents. GA, previous generation, Flash pricing. | `muse-spark-open-1026` on Modal, `muse-wonder-1.0` |
 | **`gemini-3.1-flash-image`** (image) | The policy summary card. The Live model does not generate images. | `muse-image-1.0` |
+| **`gemini-omni-1.2-flash`** (video generation) | Video generation up to 15 s with native audio: a personalised policy explainer clip built from the Guardian's findings, the Companion's "what you declared" recap, and demo and marketing films (made by hand with ffmpeg this week). Video *understanding* (a walk-around for the Condition Seal, a filmed document) needs no extra model: `gemini-3.8-flash` and the Live session accept video input. `gemini-omni-1.1-flash` is the previous version. | nothing today (no Meta video model was used) |
 | `gemini-4-argon` (escalation only) | Not in the default path. Reserved for a review the secondary flags as low-confidence or for documents past the secondary's context, if that ever happens; measured before it is enabled. | |
 
 Not used: transcription models (`gemini-3.5-transcribe*`), TTS models (`gemini-3.8-*-tts`, Cloud TTS Chirp 3 HD) except for recording demo narration outside the product, embeddings (BM25 is enough at 230 passages per role), `gemini-3.5-flash-lite` (a cheaper judge is a later cost decision), the deprecated `gemini-2.5-*` (rerouted on 1 Dec 2026) and the shut-down `gemini-3-pro-preview` and `imagen-4.0-generate`. Pin exact IDs in config; never a bare family name.
@@ -20,7 +21,7 @@ Why the primary and the secondary must differ: the judge and the reviewer exist 
 
 Where the phone line fits later: `gemini-3.8-live` on a telephony bridge, same session type, no transcription or TTS model added.
 
-**One credential.** Vertex AI in one Google Cloud project with one service account (Application Default Credentials) covers all four models. Development can use a Gemini API key for the same four.
+**One credential.** Vertex AI in one Google Cloud project with one service account (Application Default Credentials) covers all five models. Development can use a Gemini API key for the same five.
 
 ## 2. What the architecture keeps
 

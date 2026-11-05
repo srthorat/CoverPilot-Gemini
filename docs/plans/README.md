@@ -4,7 +4,7 @@ This repository is the Google-model line of CoverPilot. It starts from the hacka
 
 Plans, in reading order:
 
-1. [provider-google.md](provider-google.md): the minimum model set with exact IDs (`gemini-3.8-live` for all voice, `gemini-3.8-flash` for documents, `gemini-3.6-flash` as the independent reviewer and judge, `gemini-3.1-flash-image` for the policy card), what the speech-to-speech model changes, residency and terms, order of work.
+1. [provider-google.md](provider-google.md): the minimum model set with exact IDs (`gemini-3.8-live` for all voice, `gemini-3.8-flash` for documents, `gemini-3.6-flash` as the independent reviewer and judge, `gemini-3.1-flash-image` for the policy card, `gemini-omni-1.2-flash` for generated video), what the speech-to-speech model changes, residency and terms, order of work.
 2. [platform-generalisation.md](platform-generalisation.md): the domain-pack boundary that turns the insurance product into a platform, the adapter SDK for existing forms, roles as packs, channels.
 3. [spec-disclosure-companion-and-claims-guardian.md](spec-disclosure-companion-and-claims-guardian.md): the next two agents.
 4. [market-readiness.md](market-readiness.md): evidence, privacy, regulatory position, pilot, scale, security, cost, sequence.
