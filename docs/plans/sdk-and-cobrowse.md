@@ -200,3 +200,39 @@ Today's evidence: the acceptance suite passes 22 of 22 in Chromium and Firefox; 
 - **Voice on real hardware.** A test harness plays recorded Hindi, Marathi and English utterances through the device's audio path and checks the reply language and latency, replacing the fake microphone that WebKit lacks.
 - **Playwright stays the regression gate** across Chromium, Firefox and WebKit for everything that does not need a real microphone; the mobile layout spec grows to cover the bottom sheet, the keyboard and the permission-denied path.
 - **Published matrix** in the docs with the last-passed date per browser and device, and a "known limitations" line per row, like BROWSER_SUPPORT.md does today.
+
+## 11. Cobrowse.io, assessed against what we are building
+
+Cobrowse.io is a commercial human-to-human co-browse product: a web SDK, native iOS and Android SDKs, React Native, Flutter, Xamarin and Windows packages, an agent console where a support person connects to a user's device, redaction and full-device modes, and an enterprise self-hosted edition (a Helm chart) for banks that cannot use the cloud. The SDK repositories are public on GitHub, but the mobile ones ship compiled binaries, the server is a hosted service or a licensed self-hosted edition, and the docs do not state an open-source licence for the SDKs; treat it as proprietary with public client code.
+
+| Question | Cobrowse.io | CoverPilot widget |
+|---|---|---|
+| Who is on the other end | A human support agent in a console | An AI agent under typed, verified actions |
+| What is shared | The user's screen (DOM or full device) to the human | Structured state of marked fields to the model; no pixels by default |
+| Who acts on the page | The human, with remote control | The agent, through an allow-list, a judge and Confirm cards |
+| Mobile apps | Native SDKs for iOS, Android, Flutter, React Native | Web only today; see below |
+| Self-host | Enterprise edition | Our server is ours; single-tenant deployment for a bank is a packaging task |
+| Licence | Proprietary, licence key, per-seat or per-session pricing | Ours |
+
+**What to learn from it**
+- The install shape (one script with a licence key, `start()`), the free licence key to try, and the "test on a public domain, not localhost" advice are the right developer experience; we match them.
+- Redaction by CSS selector and a consent prompt before any session are table stakes; ours are stronger (masking before anything leaves the page) and must be as easy to configure.
+- Full-device share exists because support agents sometimes need to see outside the tab. We do not: the agent only ever needs the marked form, which is the privacy argument in our favour.
+- The native SDKs are the real gap. A bank's customers live in the bank's app, not its website.
+
+**Where Cobrowse.io could sit next to us, not instead of us**
+- As the **live supervision** channel of section 7: when a customer asks for a human, a Cobrowse.io (or similar) session hands the screen to a support person while our agent pauses. We do not need to build human co-browse; we need an integration point for it, and their SDK is one of two or three to support behind one interface.
+- As the **compliance pixel recording** option, where an insurer already licenses it.
+
+**Why not build on it**
+- It cannot be the runtime for an AI agent: there is no API for a program to act on the page through it, only a human console. Our action layer would sit beside it, not on it.
+- It mirrors the screen to a server by design; our design sends the least possible. Building on a screen-mirroring core would reverse the privacy story that distinguishes us.
+- Proprietary licence and per-seat pricing on the path every session takes.
+
+### Mobile apps: the native SDK plan
+
+The widget is web-first, and most Indian insurance and lending journeys start in a webview or a browser, so the widget covers the first year. For partners whose customers are inside a native app, the plan is a thin native wrapper around the same contract, not a second product:
+
+- **Webview-first.** The widget runs inside the app's webview (WKWebView, Android WebView) with the host app granting microphone permission and passing the session token through a bridge. This is how most banking apps embed partner journeys today and needs no native SDK from us beyond a documented bridge.
+- **Native SDK, when a partner needs native screens.** iOS (Swift), Android (Kotlin), and one cross-platform package (Flutter or React Native, chosen by the first partner) that: opens the WebRTC session with the same short-lived token, exposes the typed-action contract against the app's own views through a small adapter the app registers (field id, type, material, identity), renders the overlay natively (bottom sheet, Confirm cards, highlight), and reports screen state as the same structured snapshot. The server, the rules and the packs stay identical, which is the point of putting every rule server-side.
+- **Not before Phase 4** (platform-generalisation.md); the webview bridge is a Phase 3 item alongside the phone line.
