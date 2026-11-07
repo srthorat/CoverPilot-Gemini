@@ -101,3 +101,61 @@ What CDP is good for in our product:
 - **Phase 4 option, agent-side browsing**: for a host that will not add the three data attributes, a server-side browser can read the page through `DOMSnapshot` and the accessibility tree and propose the marks, so the integration cost falls to zero for the host; the customer still runs the form in their own browser. A build tool, not a runtime path.
 
 Decision: CDP stays on our side of the line (testing, recording, supervision, integration tooling) and never on the customer's side. The customer-facing SDK is a page script, because that is the only form a bank will accept and the only one that keeps the customer's browser as the system of record.
+
+## 9. The one-line widget: lightweight and secure by construction
+
+Target: the Vapi install experience with none of its trust model. One tag, under 40 KB gzipped on first paint, no secret on the page, nothing the host page or a third-party script can turn against the customer.
+
+### The install
+
+```html
+<script src="https://cdn.coverpilot.example/v1/widget.js" async
+        data-tenant="nexasure" data-pack="term-life-in" data-lang="hi"></script>
+```
+
+Or the custom element, for hosts that prefer markup:
+
+```html
+<script type="module" src="https://cdn.coverpilot.example/v1/widget.js"></script>
+<coverpilot-widget tenant="nexasure" pack="term-life-in" lang="hi"></coverpilot-widget>
+```
+
+That is the whole install. The three `data-cp-*` attributes on form fields (section 4) are optional: without them the widget runs the Guardian (document review, questions by voice) and the receptionist roles; with them the co-browse agent can fill the host's form.
+
+### Lightweight
+
+- **A loader, not the app.** The tag is a 4 KB loader that paints the launcher button at once and fetches the rest only when the customer taps it. Nothing runs until there is consent to a session.
+- **Budget enforced in CI:** loader under 5 KB, core bundle under 40 KB gzipped, Pipecat client and WebRTC transport loaded lazily on session start, rrweb-snapshot loaded only for a form session, no framework in the bundle. A size check fails the build.
+- **Zero dependencies at runtime** in the loader; the core pins a handful and vendors them.
+- **Closed shadow root** for the overlay: no CSS in or out, one namespaced global, passive listeners; the host page keeps its performance and the widget keeps its look.
+- **Subresource Integrity:** the snippet we hand the host carries an `integrity` hash and `crossorigin="anonymous"`; the CDN serves immutable versioned files; `v1` is a stable alias with a changelog, and a host can pin an exact version.
+
+### Secure
+
+The tenant id on the page is public by design; it identifies, it does not authorise. Everything that authorises happens between the host's server and ours, or inside our server.
+
+- **Session minting without a page secret.** On launch the widget asks the host's own backend for a session token (`tokenUrl`, one endpoint the host adds, which calls our API with the tenant's secret key). We issue a short-lived JWT bound to the tenant, the origin, the pack and the allowed roles. The widget then connects with that token. If the host does not want a backend endpoint, the fallback is a public tenant key restricted by origin allow-list and per-origin rate limits, like Vapi's public key, with a clearly weaker guarantee and a lower quota.
+- **Origin allow-list** per tenant checked at token issue and at WebRTC signalling. A copied snippet on another domain gets nothing.
+- **Nothing in the page can escalate.** The allow-list of actions, the judge, the Confirm gate for material fields, the step gate, identity masking and rate limits all run on our server from the state the widget reports. A tampered widget can under-report the page; it cannot make the agent do more.
+- **Privacy defaults.** Unmarked fields are invisible to the agent. Identity-marked values never leave the browser except blurred or masked, as today. The screen state sent is the marked region's rrweb-snapshot with identity values masked at capture; no screenshots unless the pack enables them and the customer sees the panel of what was sent.
+- **Consent first.** The launcher explains the session, names the provider, and lists what will be sent before the microphone is requested. Microphone permission is requested on tap, never on load. A visible session indicator, Pause sharing, Revoke control and End session are always one tap away, and the customer can download the audit certificate.
+- **Content Security Policy friendly.** One script host, one connect host, one media host, documented; no inline scripts, no `eval`, nonce support for hosts with strict CSP.
+- **Isolation from the host and from other scripts.** The widget never reads cookies, storage or forms outside the marked region, never injects into the host's frames, and runs its own state in a module scope. A compromised third-party script on the host page can see the widget's DOM but cannot reach its token (held in a closure, used once to open the transport, never stored).
+- **Signed and versioned.** Every build is signed, carries a software bill of materials, and the changelog states what changed in the security surface. A `v1` alias never changes behaviour across a major version.
+- **Compliance recording and supervision are tenant options, off by default,** and when on, the customer sees them (section 7).
+
+### What the host's backend endpoint looks like
+
+```
+POST /api/coverpilot/session        (host's server, any language)
+  -> POST https://api.coverpilot.example/v1/sessions
+       Authorization: Bearer <tenant secret key>
+       { "origin": "https://insurer.example", "pack": "term-life-in", "lang": "hi", "customerRef": "opaque-id" }
+  <- { "token": "<short-lived JWT>", "expiresIn": 300 }
+```
+
+Ten lines in Node, Python or Java; we ship the three as examples.
+
+### Why this is both lighter and safer than the extension or remote-browser routes
+
+The widget runs in the customer's own browser, on the customer's own page, with a token that opens one session and nothing else; every rule lives on our server; and the only thing the page needs to know is who the tenant is. There is no debugger banner, no installed software, no proxied pixels, no secret to leak.
