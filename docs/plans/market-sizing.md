@@ -93,3 +93,48 @@ Life and protection applications alone: about 27 million (India) plus 9 to 10 mi
 ### Sources for this section
 
 LIMRA 2025 US individual life sales release and term rankings; Polygon Research and HousingWire on 2025 HMDA originations; Straits, Persistence, Precedence, Mordor and Grand View on contact-centre software and CCaaS; ABI 2025 protection claims release; Swiss Re Term and Health Watch via Insurance Business; FCA life insurance sales data Q1 2025 (FOI); FCA Consumer Duty vulnerable-customer review (March 2025) and MS24/1; Bank of England Money and Credit 2025; APRA quarterly insurance statistics and claims and disputes data (Dec 2025); ABS Lending Indicators 2025 quarters; Polaris and Grand View on the Australian contact-centre market; LIA Singapore 2025 results; MAS media release on the Guidelines on AI Risk Management (7 Oct 2026); 6Wresearch and Grand View on Singapore; CLHIA Canadian Life and Health Insurance Facts 2025; LIMRA Canada 2025 release.
+
+## 7. Pure voice agents, inbound and outbound: the global numbers (added 7 Nov 2026)
+
+This is the market CoverPilot would be in if it were "a voice agent", which is what every CCaaS vendor and every voice startup now sells. Three layers: the labour pool being replaced, the software and startup market replacing it, and what the analysts say will happen.
+
+### The labour pool (what voice agents replace)
+
+| Figure | Value | Source |
+|---|---|---|
+| Call and contact-centre outsourcing (BPO), 2025 | USD 103 to 117 billion; USD 225 to 240 billion by 2033 to 2034 | Grand View, Market Data Forecast |
+| Whole call-centre industry including in-house, 2026 | USD 95 billion (narrow) to USD 469 billion (broad) | 24MarketReports, 360ResearchReports |
+| US contact-centre agents employed, May 2025 | 2.6 million | US Bureau of Labor Statistics |
+| BPO workforce worldwide, all functions | 25 million plus; 56% of demand from the US | Callforce |
+| Cost per call, average handle time | about USD 6.47 per call, 6 minutes | ICMI 2025, Call Centre Helper 2026 |
+
+Read: at USD 6 per call across a labour pool of this size, the global spend on human-handled calls is in the hundreds of billions a year. That is the prize the voice-agent companies are pricing against.
+
+### The software and startup market (who is taking it)
+
+| Company | Latest round and valuation | Revenue signal |
+|---|---|---|
+| ElevenLabs | USD 500 million Series D at USD 11 billion (Feb 2026); tender at USD 22 billion (Sep 2026) | enterprise voice-agent deployments cited as the growth driver |
+| Sierra | USD 950 million at USD 15.8 billion (May 2026), up from USD 10 billion in Sep 2025 | about USD 200 million ARR (third-party estimate) |
+| Decagon | USD 250 million Series D at USD 4.5 billion (Jan 2026) | about USD 100 million annualised (estimate) |
+| Parloa | USD 350 million at USD 3 billion (Jan 2026); SAP strategic equity (May 2026) | USD 50 million plus ARR, 150% net revenue retention |
+| Retell AI | USD 4.6 million seed only | about USD 80 million annualised; USD 1.5 billion valuation estimated, unpriced |
+| Vapi | USD 50 million Series B at about USD 500 million (May 2026) | developer platform |
+| Bland AI | USD 50 million Series C (Jun 2026), USD 100 million plus total | about USD 450 million valuation estimated |
+| Others | Deepgram USD 1.3 to 1.5 billion; PolyAI USD 0.75 to 0.8 billion; Cartesia, Hume, Sanas around USD 1 billion; LiveKit USD 100 million round | |
+
+Voice-AI funding was USD 2.1 billion in 2024 (eight times 2023) and about USD 500 million in the first quarter of 2025 alone. The market categories around it: AI voice agents USD 2.5 billion (2025) to USD 35 billion (2033) at 39% a year (Grand View); conversational AI USD 17 billion to USD 45 to 50 billion by 2030; contact-centre software USD 64 billion (2025); cloud contact centre USD 35 billion.
+
+### What the analysts say will happen
+
+Gartner (March 2025): by 2029 agentic AI will autonomously resolve 80% of common customer-service issues without human intervention, with a 30% reduction in operational cost; "resolve" includes taking actions such as cancelling a membership or negotiating a rate. Gartner's own caveats: this is common issues, not all interactions; half of the companies that cut service headcount for AI will rehire similar roles by 2027; only about a quarter of evaluated customer-service AI use cases showed positive returns in 2025, with 42% unclear; and 91% of service leaders report pressure to implement AI in 2026.
+
+### What this means for CoverPilot
+
+- **Pure voice agents are a billion-dollar category, several times over, and it is already being won.** Sierra, Decagon, Parloa and ElevenLabs have USD 100 million to USD 200 million revenue each and USD 3 to 22 billion valuations; the platforms (Genesys, NICE, Five9, Talkdesk, Twilio) and the CCaaS vendors all ship voice agents; Cobrowse added one on ElevenLabs. Entering as "another voice agent" means competing on latency, voices and per-minute price against companies with a thousand times our capital. That is not our business.
+- **The transaction layer is the part of Gartner's 80% that nobody has built.** "Taking actions" on regulated forms, under verification, with a human Confirm and an independent review of the document, is the slice of that 80% with the highest liability and the least competition. The pure-voice vendors need it to reach regulated transactions; the CCaaS platforms need it to keep BFSI, their largest vertical.
+- **So the positioning is: the transaction agent that any voice platform can call.** Sold through the platforms and the voice vendors rather than against them, priced per completed application and per review rather than per minute, with the records and the rules as the moat. The billion-dollar market is theirs; the billion-dollar platform question for us is whether every one of their regulated transactions runs through our layer.
+
+### Sources for this section
+
+Grand View call and contact-centre outsourcing report; Market Data Forecast contact-centre outsourcing; 24MarketReports and 360ResearchReports call-centre market; Callforce call-centre statistics 2026 (BLS, ICMI, Call Centre Helper figures); Fortune contact-centre software; Mean CEO AI voice startup statistics; Landbase fastest-growing voice AI platforms; NewMarketPitch voice-agent startup trackers (round figures corroborated by company announcements and Reuters/CNBC where noted); Gartner press release 5 March 2025 and 2026 survey; MavenAGI and Deployed Labs roundups of 2026 outcomes.
