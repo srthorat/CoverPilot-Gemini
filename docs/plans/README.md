@@ -8,6 +8,7 @@ Plans, in reading order:
 2. [platform-generalisation.md](platform-generalisation.md): the domain-pack boundary that turns the insurance product into a platform, the adapter SDK for existing forms, roles as packs, channels.
 3. [spec-disclosure-companion-and-claims-guardian.md](spec-disclosure-companion-and-claims-guardian.md): the next two agents.
 4. [market-readiness.md](market-readiness.md): evidence, privacy, regulatory position, pilot, scale, security, cost, sequence.
+7. [market-landscape.md](market-landscape.md): who already has what (voice form widgets, human co-browse, Indian insurance telephony, autonomous browser agents) and where CoverPilot sits.
 6. [sdk-and-cobrowse.md](sdk-and-cobrowse.md): open-source co-browse libraries assessed (Pipecat client SDK, rrweb, Copresence) and the embeddable SDK for customer websites.
 5. [world-class-bar.md](world-class-bar.md): the bar above market-ready: outcomes, audit-grade evidence, a one-page trust policy, privacy to GDPR grade, utility-grade reliability, accessibility, security certification, platform quality, product feel.
 
