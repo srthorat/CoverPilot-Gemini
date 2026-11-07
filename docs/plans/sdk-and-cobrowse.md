@@ -81,3 +81,23 @@ Three different needs, three different mechanisms; pick by purpose, because the 
 | **Live supervision** (a human agent or supervisor watches in real time) | Classic co-browse: the rrweb live stream shown to the supervisor, or a WebRTC screen share from the customer, with the supervisor able to take the second cursor under the same Confirm rules | Medium: a human sees the screen; the same masking applies; the customer sees a "being observed" indicator and can stop it | A viewer seat per supervisor |
 
 Recommendation: audit replay on rrweb for every session by default, pixel recording only where a partner's compliance rule demands it and only with consent, and live supervision as a pack option for the underwriter hand-off. The rrweb replay also produces the MP4 if one is asked for, so pixel capture is never the default.
+
+## 8. Chrome DevTools Protocol: where it helps and where it does not
+
+The DevTools Protocol (CDP) is what Puppeteer and Playwright drive. It gives a full DOM, the accessibility tree, screenshots, a frame stream (`Page.startScreencast`, and the newer `Page.startScreenRecording` for a real video stream), and trusted input (`Input.dispatchMouseEvent`, `dispatchKeyEvent`, `insertText`) that works even inside cross-origin iframes and on canvas. Three ways it could reach a customer's page, and only one is viable for us.
+
+| Route | How | Verdict |
+|---|---|---|
+| **A script tag on the host page** (our SDK) | No CDP at all: a page script cannot attach a debugger to its own tab | CDP does not apply here; the SDK stays on DOM APIs, rrweb-snapshot and the shadow-root overlay |
+| **A browser extension** with the `debugger` permission | `chrome.debugger.attach({tabId}, "1.3")` then CDP commands; allowed domains include DOM, DOMSnapshot, Accessibility, Input, Page, Overlay, Network | Works, and gives the strongest action layer (trusted input, accessibility tree, screencast). But a customer must install an extension, Chrome shows a "being debugged" banner for the whole session, only one debugger can attach at a time, Chrome only, and an extension that can read every tab is a procurement non-starter for a bank or insurer. Not for customers |
+| **A server-side browser** (headless Chromium under Playwright, which is CDP) | The customer's session is proxied through a browser we run; the agent acts via CDP; the customer sees a screencast | This is a remote-browser product (the Browserbase pattern). Every keystroke and ID crosses our server as pixels and input events, latency on every click, and the customer's own browser is no longer the system of record. The opposite of our privacy design. No |
+
+What CDP is good for in our product:
+
+- **Internal use, already in place.** Playwright (CDP under the hood) runs the acceptance suite, the demo recorder, the dress rehearsal, the capacity test and the shield measurements. The recorder's screen video is a CDP screencast.
+- **Compliance pixel recording, when demanded** (section 7): a headless browser that joins the session as a silent viewer and records with `Page.startScreenRecording` is cleaner than asking the customer for `getDisplayMedia`.
+- **Live supervision with a true second cursor** (section 7): a supervisor's browser under our control can take trusted input via CDP on a replica of the page, under the same Confirm rules.
+- **The adapter conformance test**: an integrator's fixture page is exercised through CDP in CI, where trusted input is exactly what a test wants.
+- **Phase 4 option, agent-side browsing**: for a host that will not add the three data attributes, a server-side browser can read the page through `DOMSnapshot` and the accessibility tree and propose the marks, so the integration cost falls to zero for the host; the customer still runs the form in their own browser. A build tool, not a runtime path.
+
+Decision: CDP stays on our side of the line (testing, recording, supervision, integration tooling) and never on the customer's side. The customer-facing SDK is a page script, because that is the only form a bank will accept and the only one that keeps the customer's browser as the system of record.
