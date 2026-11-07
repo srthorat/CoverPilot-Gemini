@@ -159,3 +159,44 @@ Ten lines in Node, Python or Java; we ship the three as examples.
 ### Why this is both lighter and safer than the extension or remote-browser routes
 
 The widget runs in the customer's own browser, on the customer's own page, with a token that opens one session and nothing else; every rule lives on our server; and the only thing the page needs to know is who the tenant is. There is no debugger banner, no installed software, no proxied pixels, no secret to leak.
+
+## 10. Cross-browser and mobile
+
+Today's evidence: the acceptance suite passes 22 of 22 in Chromium and Firefox; WebKit runs the non-voice checks only because Playwright's WebKit has no fake microphone; phone layouts are emulated (iPhone 13, Pixel 7) for layout and touch, not for real audio. The widget has to close that gap, because most Indian customers will open an insurer's site on a phone, usually Chrome on Android or Safari on iOS, often on a slow connection.
+
+### Support matrix the widget commits to
+
+| Browser | Target | Notes |
+|---|---|---|
+| Chrome, Edge (desktop and Android) | Full | Reference platform |
+| Safari (macOS, iOS, iPadOS) | Full | The hard one: see the Safari list below. Every other browser on iOS is WebKit underneath, so iOS Chrome and iOS Firefox inherit the same rules |
+| Firefox (desktop and Android) | Full | Already green on the acceptance suite |
+| Samsung Internet, Mi Browser, other Chromium-based Android browsers | Full, tested on the two with the largest share in India | Chromium underneath; the differences are permission prompts and autoplay |
+| In-app browsers (WhatsApp, Instagram, Facebook, LinkedIn webviews) | Text and review paths; voice where the webview allows the microphone, otherwise a one-tap "open in your browser" link | Many webviews block `getUserMedia`; detect and degrade, never fail silently |
+| Browsers without WebRTC or with the microphone blocked | Typed path plus the Guardian | The same pipeline already accepts typed text |
+
+### Safari and iOS specifics, all handled in the widget
+
+- **Microphone and audio unlock only on a user gesture.** `getUserMedia` and `AudioContext.resume()` run inside the tap handler of the launcher, never on load or after an await that leaves the gesture. One tap grants both.
+- **Autoplay.** Agent audio plays through a single `<audio>` element created and primed (played silent) during the same tap, then reused for the session; otherwise iOS mutes the agent's first words.
+- **Silent switch and route changes.** Playback uses the media category that respects the ring/silent switch where the browser exposes it; AirPods and speaker switches are survived by re-binding the output on `devicechange`.
+- **Background and screen lock.** iOS suspends WebRTC when the tab is backgrounded or the screen locks. The widget pauses the session visibly, keeps the vault state, and resumes with one tap; the agent's server side treats it as a pause, not a drop, for up to the idle timeout.
+- **Sample rates and codecs.** Opus over WebRTC everywhere (already); no `MediaRecorder` dependency in the customer path (Safari's support is partial), so recording is server-side when it is on.
+- **Permissions UX.** Safari asks each time by default; the launcher explains before asking, and the widget detects a denial and shows the typed path with a "turn the microphone on in Settings" hint instead of an error.
+- **Viewport and keyboard.** `100dvh` layouts, `visualViewport` listeners so the Confirm card and the transcript strip stay above the on-screen keyboard, no fixed-position element that the keyboard pushes off screen, `viewport-fit=cover` with safe-area insets.
+
+### Mobile design rules
+
+- **The overlay is a bottom sheet on phones**, a side panel on tablets and desktop; the host page stays usable behind it; the second cursor becomes a highlight ring plus a short scroll-to, since a cursor on a touch screen means nothing.
+- **Touch targets** 44 px minimum for Confirm, Undo, Pause, Revoke, End, and the language switch.
+- **Low bandwidth.** Opus at 16 to 24 kbps for the voice, the rrweb-snapshot of the marked region only, no screenshots by default; the loader and core budgets from section 9; the core served from an India edge. Works on 3G; the typed path works on 2G.
+- **Battery.** No polling loops; VAD and turn detection run server-side; the overlay sleeps when the sheet is collapsed.
+- **Accessibility on mobile:** VoiceOver and TalkBack paths for every control, captions for every spoken line, reduced-motion respected.
+- **Phone cameras for documents.** The identity shield runs on a camera capture through `<input type="file" accept="image/*" capture="environment">`, resized and blurred in the browser before anything is sent; HEIC from iPhones converted client-side.
+
+### How it is proven
+
+- **Real devices, not only emulation.** A device lab run on every release: iPhone (Safari), one Samsung and one Xiaomi on Android (Chrome, Samsung Internet, Mi Browser), one iPad, desktop Chrome, Safari, Firefox and Edge. Cloud device farms (BrowserStack or AWS Device Farm) for the long tail.
+- **Voice on real hardware.** A test harness plays recorded Hindi, Marathi and English utterances through the device's audio path and checks the reply language and latency, replacing the fake microphone that WebKit lacks.
+- **Playwright stays the regression gate** across Chromium, Firefox and WebKit for everything that does not need a real microphone; the mobile layout spec grows to cover the bottom sheet, the keyboard and the permission-denied path.
+- **Published matrix** in the docs with the last-passed date per browser and device, and a "known limitations" line per row, like BROWSER_SUPPORT.md does today.
