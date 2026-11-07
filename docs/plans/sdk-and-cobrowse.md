@@ -69,3 +69,15 @@ The allow-list, the judge, Confirm for material fields, identity masking, the st
 4. The script-tag build, the fixture page, the compatibility test, the integrator guide.
 5. React, Vue and Angular wrappers.
 6. Record-and-replay on rrweb events for audit.
+
+## 7. If a full video of the co-browse session is needed
+
+Three different needs, three different mechanisms; pick by purpose, because the privacy cost differs by an order of magnitude.
+
+| Need | Mechanism | Privacy | Cost |
+|---|---|---|---|
+| **Audit and dispute replay** (what did the agent do, what did the customer confirm) | rrweb event stream of the marked region, with identity values masked at capture, plus the audio and the typed action log; replayed as a real DOM in a sandboxed player; exportable to MP4 by rendering the replay headlessly when a regulator wants a file | Smallest: only the marked DOM, no pixels, masking applied before anything leaves the page, a few hundred KB per session | Near zero at capture; rendering to video is offline and on demand |
+| **Compliance recording of the customer's own screen** (some insurers require a pixel record of the sales interaction) | `getDisplayMedia` on the customer's side with explicit consent, captured in-browser with MediaRecorder and uploaded in chunks, or recorded server-side by a headless browser that joins the session as a silent viewer and records what the SDK renders | Largest: a pixel recording captures everything on the tab including unmarked fields; needs consent text, retention policy and masking by blanking marked identity elements before capture | Storage of video per session; consent flow |
+| **Live supervision** (a human agent or supervisor watches in real time) | Classic co-browse: the rrweb live stream shown to the supervisor, or a WebRTC screen share from the customer, with the supervisor able to take the second cursor under the same Confirm rules | Medium: a human sees the screen; the same masking applies; the customer sees a "being observed" indicator and can stop it | A viewer seat per supervisor |
+
+Recommendation: audit replay on rrweb for every session by default, pixel recording only where a partner's compliance rule demands it and only with consent, and live supervision as a pack option for the underwriter hand-off. The rrweb replay also produces the MP4 if one is asked for, so pixel capture is never the default.
