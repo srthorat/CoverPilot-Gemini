@@ -59,3 +59,37 @@ Read: the Indian voice-AI market is small today (about USD 150 million) and insu
 ## Sources
 
 IRDAI Annual Report 2024-25 (lifeinscouncil.org PDF; summaries at bestworstinsurance.com, algatesinsurance.in, deccanchronicle.com); FACE Digital Personal Loans Jun 2025 and Sep 2025 (faceofindia.org); CRIF High Mark via loansjagat.com; Business Standard on fintech lending (RBI report, Jan 2025); IMARC India contact center software and India cloud contact center reports; Grand View Research India contact center software outlook and AI voice agents report; Fortune Business Insights CCaaS and contact center software reports; Market.us CCaaS statistics and conversational AI report; Caller Digital Indian voice AI market analysis; MarketsandMarkets conversational AI and AI agents reports; Wissen Research conversational AI report; Raft Labs voice AI statistics (Mordor figure).
+
+## 6. The same wedge in five markets (added 7 Nov 2026)
+
+Bottom-up volumes first, then the channel, then the regulatory reason a buyer there would want a verified agent. Prices are indicative per completed application plus per review; model cost underneath is cents everywhere.
+
+| Market | Life applications a year | Mortgage or loan applications a year | Contact-centre channel | The regulatory pull |
+|---|---|---|---|---|
+| **India** | 27.0 million new individual life policies (FY25) | about 16 crore personal-loan sanctions; 1.2 crore bank-sanctioned at high ticket | USD 2 to 6 billion, 20 to 30% growth, BFSI largest | IRDAI Vision 2047 "insurance for all" by voice; DPDP Act; penetration falling |
+| **United States** | roughly 9 to 10 million individual policies (LIMRA baseline; 2025 policy count up 7%, new premium a record USD 17.5 billion) | 6.8 million mortgage originations (2025 HMDA), plus auto and personal | North America about 40% of a global USD 23 to 85 billion contact-centre software market; BFSI 21 to 28% | State insurance regulators and NAIC model bulletin on AI; TCPA on calls; no single federal AI rule, so a published verifier is a differentiator |
+| **United Kingdom** | 2.04 million new individual protection policies (2024, Swiss Re); FCA pure-protection sales about 235,000 a quarter | 60,000 to 66,000 house-purchase approvals a month in 2025, about 750,000 a year, plus remortgages | Mature CCaaS market; BFSI largest vertical | FCA Consumer Duty: firms must evidence good outcomes and support for vulnerable customers, and the FCA's 2025 review found most firms cannot monitor those outcomes; the Pure Protection Market Study (MS24/1) is open. An agent that records every confirmation and reads the policy back is Consumer Duty evidence |
+| **Australia** | APRA publishes new business by insurer; 13 direct life insurers; life premium USD 26 billion growing 4% | about 554,500 new dwelling loan commitments in 2025 (ABS) | USD 0.65 billion cloud contact centre growing 23%, BFSI about 20% | APRA and ASIC publish life claims and disputes data twice a year; Design and Distribution Obligations; advised versus non-advised sales split |
+| **Singapore** | LIA weighted new business S$6.53 billion (2025, up 11%), policy counts not in the headline releases | small market; mortgages through the major banks | Contact-centre software about USD 1 billion; a regional hub for APAC centres | MAS Guidelines on AI Risk Management issued 7 Oct 2026, effective 7 Oct 2027: AI in insurance and credit must be explainable enough for challenge and customer recourse, FIs stay accountable for vendor AI, and agentic-AI guidance follows in 2027. The closest thing in the world to a rulebook written for our product |
+| **Canada** | LIMRA Canada: 2025 new premium a record; 23 million Canadians covered, 84% bought through agents | mortgages through five banks | part of the North American market | OSFI and provincial regulators; bilingual (French) is a language-pack question |
+
+### What changes by market
+
+- **The product does not.** The eight rules, the identity shield, the reviewer and the widget are the same. What changes is the pack: the form, the document readers (a US driver's licence and SSN, a UK passport and NI number, an Australian Medicare card), the rules module (state law, FCA handbook, APRA standards, MAS guidelines), the languages, and the residency region (Vertex in Mumbai, us-central1, europe-west2 London, australia-southeast1 Sydney, asia-southeast1 Singapore).
+- **The buyer changes.** India: insurers and distributors through the regulator's push. UK: compliance teams who need Consumer Duty evidence. Singapore: FIs preparing for the MAS AI guidelines, with a 2027 deadline. US: carriers and lenders through CCaaS platforms, where BFSI is the biggest budget. Australia: insurers under the claims-and-disputes spotlight.
+- **The wedge changes.** India and the US are life-first; the UK is protection plus mortgages; Australia is mortgages plus group-to-retail life; Singapore is a regulatory showcase more than a volume market.
+
+### Rough global pool for the wedge product
+
+Life and protection applications alone: about 27 million (India) plus 9 to 10 million (US) plus 2 million (UK) plus Australia, Singapore and Canada at a few hundred thousand each, roughly **40 million assisted applications a year**. At USD 2 to 4 per application in India and USD 10 to 20 in the other markets, plus the review, the annual pool for the life wedge is on the order of **USD 300 to 500 million**, before lending, which is larger in every market but India by value. Treat it as an order of magnitude, not a forecast.
+
+### Order of entry
+
+1. India: the regulatory push, the languages, the live product and the cost base are all here.
+2. Singapore and the UK next, for the regulators: MAS has written the rulebook our product answers, with a dated deadline; the FCA is asking firms for evidence they cannot produce. Small volumes, but a regulator citing the approach is worth more than a large market early on, and both are English-first so the packs are cheap.
+3. The US through CCaaS platforms, because that is where the BFSI contact-centre budget is and where a partner's distribution matters most.
+4. Australia and Canada as extensions of the English packs with local document readers and rules.
+
+### Sources for this section
+
+LIMRA 2025 US individual life sales release and term rankings; Polygon Research and HousingWire on 2025 HMDA originations; Straits, Persistence, Precedence, Mordor and Grand View on contact-centre software and CCaaS; ABI 2025 protection claims release; Swiss Re Term and Health Watch via Insurance Business; FCA life insurance sales data Q1 2025 (FOI); FCA Consumer Duty vulnerable-customer review (March 2025) and MS24/1; Bank of England Money and Credit 2025; APRA quarterly insurance statistics and claims and disputes data (Dec 2025); ABS Lending Indicators 2025 quarters; Polaris and Grand View on the Australian contact-centre market; LIA Singapore 2025 results; MAS media release on the Guidelines on AI Risk Management (7 Oct 2026); 6Wresearch and Grand View on Singapore; CLHIA Canadian Life and Health Insurance Facts 2025; LIMRA Canada 2025 release.
