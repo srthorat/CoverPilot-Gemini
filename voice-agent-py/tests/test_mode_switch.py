@@ -131,3 +131,73 @@ def test_guardian_provider_spark_runs_the_guardian_on_spark_without_spark_open()
     # With the default provider the same call is still refused.
     with pytest.raises(RuntimeError, match="Muse Spark Open"):
         plan_mode_switch("guardian", spark_service=spark, open_service=None, spark_model=SPARK, guardian_model=OPEN)
+
+
+def test_vertex_mode_switch_keeps_the_one_live_service_and_records_the_live_model():
+    # On Vertex both agents run on the same Gemini Live service; the caller applies the role to it (apply_role).
+    live = object()
+    for mode in ("guardian", "cobrowse", "guardian"):
+        assert plan_mode_switch(mode, spark_service=live, open_service=None, spark_model="gemini-3.8-live", guardian_model="gemini-3.8-live", provider="vertex") == ("gemini-3.8-live", live)
+
+
+def test_vertex_apply_role_sets_prompt_tools_and_voice_and_reconnects():
+    from coverpilot.vertex import apply_role, guardian_tools
+
+    calls = []
+
+    class FakeLive:
+        def __init__(self):
+            self._settings = SimpleNamespace(system_instruction="", voice="Aoede", language="en-IN")
+            self._system_instruction_from_init = ""
+            self._tools_from_init = []
+
+        async def _reconnect(self):
+            calls.append("reconnect")
+
+    live = FakeLive()
+    tools = guardian_tools()
+    asyncio.run(apply_role(live, role="guardian", system_instruction="GUARDIAN PROMPT", tools=tools, voice="Charon", language="hi-IN"))
+    assert live._system_instruction_from_init == "GUARDIAN PROMPT" and live._settings.system_instruction == "GUARDIAN PROMPT"
+    assert live._tools_from_init is tools and live._settings.voice == "Charon" and live._settings.language == "hi-IN"
+    assert calls == ["reconnect"]
+
+
+def test_vertex_language_monitor_logs_instead_of_reasking():
+    # strict_language=False: an English answer to a Hindi turn is spoken and shown, not dropped.
+    from pipecat.frames.frames import LLMFullResponseEndFrame, LLMFullResponseStartFrame, LLMTextFrame
+
+    from coverpilot.processors import ActionMarkerFilter
+
+    session = SessionState()
+    session.reply_lang = "hi"
+    retried = []
+
+    async def on_retry():
+        retried.append(1)
+
+    async def noop(self, frame, direction):
+        return None
+
+    original = processors.FrameProcessor.process_frame
+    processors.FrameProcessor.process_frame = noop
+    try:
+        f = ActionMarkerFilter(session, on_language_retry=on_retry, strict_language=False, append_text_to_context=False)
+        out = []
+
+        async def record(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        f.push_frame = record
+
+        async def main():
+            await f.process_frame(LLMFullResponseStartFrame(), FrameDirection.DOWNSTREAM)
+            await f.process_frame(LLMTextFrame(text="This is an English answer to a Hindi question."), FrameDirection.DOWNSTREAM)
+            await f.process_frame(LLMFullResponseEndFrame(), FrameDirection.DOWNSTREAM)
+
+        asyncio.run(main())
+    finally:
+        processors.FrameProcessor.process_frame = original
+    assert retried == []
+    texts = [fr for fr in out if isinstance(fr, LLMTextFrame)]
+    assert texts and texts[0].append_to_context is False  # the Live service owns the context
+    assert session.main_started is True

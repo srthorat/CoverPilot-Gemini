@@ -75,3 +75,15 @@ Differences from the Meta path to know about:
 - The `/api/audit` route's "did not return JSON" message no longer names Wonder; route error messages that named SAM or Muse Spark now say "the locator model" or "region location".
 - A `GOOGLE_APPLICATION_CREDENTIALS` exported in the shell shadows the one in `.env.local` (Next.js and the smoke script both let the shell win); the smoke script now prefers `.env.local` for `GOOGLE_*`/`VERTEX_*` and says when it overrides. The first smoke run failed with 403 for exactly this reason (another project's service account was exported in the shell).
 - Model ids in telemetry come from `modelVersion` on Vertex and `model` on Meta.
+
+## Voice agent status (12 Nov 2026)
+
+Done, on branch coverpilot-gemini, Meta path unchanged (271 existing tests still pass; 293 with the new ones):
+
+- `MODEL_PROVIDER=vertex` builds one `GeminiLiveVertexLLMService` (`VERTEX_MODEL_LIVE`, served from `VERTEX_LIVE_LOCATION=us-central1`) with no STT, TTS or acknowledgement processor; Silero VAD and Smart Turn stay on the aggregator. The Live session is opened with the model's default generation config: no thinking settings (the project is not allowlisted to customise them) and never the extended-thinking or 2.5 variants.
+- Typed actions are function declarations (`apply_actions`, `navigate`, `ui`, `escalate`) plus read-only tools (`get_screen_state`, `search_knowledge`, `search_policy`); the handlers run the same allow-list, step gate, RTVI frames and judge hand-off as the Meta text path (`coverpilot/vertex.py`). A test pins the declarations to the allow-list the prompt documents.
+- The judge (`WonderVerifier`) calls `VERTEX_MODEL_JUDGE` on `GOOGLE_CLOUD_LOCATION=global` through google-genai with `thinking_budget=VERTEX_THINKING_BUDGET` (default 0), same prompt and verdict contract; corrections are spoken by the Live model through a note.
+- Role switch applies the other agent's prompt, tools and voice to the same Live service and reconnects with the session-resumption handle; language switch stores the new language and prompt for the next connection and tells the model now; the language guard is a monitor on Vertex.
+- `tests/vertex_smoke.py` opens a Live session, measures setup and first audio, and runs one judge call.
+
+Open: the service-account file at `GOOGLE_APPLICATION_CREDENTIALS` is refused with `aiplatform.endpoints.predict` denied on both `us-central1` and `global` (explicit SA credentials, and no user ADC on this machine), so the smoke test could not complete from this checkout; the role `roles/aiplatform.user` on the project is the fix. Customer memory extraction and the escalation case summary are Meta Spark calls and are not wired on Vertex yet (memory is off; cases carry the turn without a model summary).

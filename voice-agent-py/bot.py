@@ -1,11 +1,17 @@
 """CoverPilot voice agent (Pipecat).
 
-Pipeline:
+Pipeline, MODEL_PROVIDER=meta (the hackathon build):
   transport.input -> RTVI -> Meta Muse Voice Transcribe (STT)
     -> user aggregator (Silero VAD + Smart Turn v3 end-of-turn)
     -> ScreenStateInjector -> Muse Spark (OpenAI-compatible, streamed)
     -> ActionMarkerFilter -> WonderVerifier -> Google TTS -> transport.output
     -> assistant aggregator
+
+Pipeline, MODEL_PROVIDER=vertex (Google Vertex AI):
+  transport.input -> RTVI -> user aggregator (Silero VAD + Smart Turn v3)
+    -> VertexTurnTracker -> Gemini Live (hears, speaks, transcribes, calls the typed actions as tools)
+    -> ActionMarkerFilter (transcript, language monitor) -> WonderVerifier (judge on a second Gemini model)
+    -> transport.output -> assistant aggregator
 
 Run locally (serves the WebRTC offer endpoint and a prebuilt test UI on :7860):
   uv run bot.py -t webrtc
@@ -28,6 +34,7 @@ from loguru import logger
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
+    Frame,
     InterruptionWorkerFrame,
     LLMMessagesAppendFrame,
     TTSSpeakFrame,
@@ -79,6 +86,16 @@ from coverpilot.session import (
     render_prior_turns,
     voice_for,
 )
+from coverpilot.vertex import (
+    VertexToolHandlers,
+    VertexTurnTracker,
+    apply_role,
+    gemini_language_for,
+    gemini_voice_for,
+    language_note,
+    say_note,
+    tools_for_role,
+)
 
 AUDIO_IN_RATE = 16000  # Silero + Smart Turn need 16 kHz
 AUDIO_OUT_RATE = 24000
@@ -107,8 +124,71 @@ WELCOME = {
 }
 
 
+def build_vertex_processors(settings: Settings, session: SessionState, *, sample_rate_out: int = AUDIO_OUT_RATE):
+    """MODEL_PROVIDER=vertex: one Gemini Live service does the hearing, the speaking and the typed actions (as
+    function calls). Returns the same tuple shape as the Meta path with stt, tts, injector and ack set to None."""
+    from pipecat.services.google.gemini_live.vertex.llm import GeminiLiveVertexLLMService
+
+    role = session.role
+    system = build_system_prompt(session.lang, session.accent, settings.vertex_model_live, role)
+    tools = tools_for_role(role)
+    llm = GeminiLiveVertexLLMService(
+        credentials_path=settings.google_credentials_path,
+        project_id=settings.google_project,
+        location=settings.vertex_live_location,
+        tools=tools,
+        settings=GeminiLiveVertexLLMService.Settings(
+            model=settings.vertex_model_live,
+            system_instruction=system,
+            voice=gemini_voice_for(session.active_persona()),
+            language=gemini_language_for(session.lang, session.accent),
+            temperature=0.2,
+        ),
+        # The welcome line is sent by bot.py (auto_welcome) or by the web app; the model must not greet on its own.
+        inference_on_context_initialization=False,
+    )
+    # The context carries the conversation for the aggregators and the presenter; the Live service keeps its own.
+    context = LLMContext([{"role": "system", "content": system}])
+    aggregators = LLMContextAggregatorPair(
+        context,
+        user_params=LLMUserAggregatorParams(
+            vad_analyzer=SileroVADAnalyzer(params=VADParams(confidence=0.8, start_secs=0.4, stop_secs=0.2, min_volume=0.6)),
+            user_turn_stop_timeout=2.0,
+            empty_user_turn=None,
+        ),
+    )
+    verifier = WonderVerifier(session, settings)
+    session.llm_model = settings.vertex_model_live
+    session.memory_writer = None  # memory extraction is a Meta Spark call; not wired on Vertex yet
+
+    case_tasks: set[asyncio.Task] = set()
+
+    async def open_case(reason: str, spoken: str):
+        question, screen, kb_chunks, lang = session.last_user_text, dict(session.screen_state or {}), list(session.last_kb_chunks), session.lang
+        # The case summary is a Meta Spark call on the Meta path; on Vertex the case carries the turn without a model summary.
+        case = cases.build_case(reason=reason, language=lang, question=question, reply=spoken, screen=screen, kb_chunks=kb_chunks, summary=None, summary_error="not summarised on this provider")
+        cases.store_case(case)
+        await actions.push_frame(RTVIServerMessageFrame(data={"type": "case_created", "case": case}))
+
+    async def on_escalate(reason: str, spoken: str):
+        task = asyncio.create_task(open_case(reason, spoken))
+        case_tasks.add(task)
+        task.add_done_callback(case_tasks.discard)
+
+    # Transcript, usage and language monitor; the marker never appears on this provider, so no action parsing.
+    actions = ActionMarkerFilter(session, strict_language=False, append_text_to_context=False)
+    handlers = VertexToolHandlers(session, kbs={"cobrowse": KNOWLEDGE, "guardian": KNOWLEDGE_GUARDIAN}, on_action=verifier.verify, on_escalate=on_escalate)
+    handlers.register(llm)
+    tracker = VertexTurnTracker(session)
+    llm.cp_handlers = handlers  # kept on the service so a role switch can re-register after a reconnect
+    return None, llm, None, context, aggregators, tracker, None, actions, verifier
+
+
 def build_processors(settings: Settings, session: SessionState, *, sample_rate_in: int = AUDIO_IN_RATE, sample_rate_out: int = AUDIO_OUT_RATE, tts_provider: str = "google"):
-    """Create the services and processors shared by the runner bot and the offline harness."""
+    """Create the services and processors shared by the runner bot and the offline harness.
+    On MODEL_PROVIDER=vertex the tuple has stt, tts and ack set to None (see build_vertex_processors)."""
+    if settings.is_vertex:
+        return build_vertex_processors(settings, session, sample_rate_out=sample_rate_out)
     stt = MetaRealtimeSTTService(
         api_key=settings.meta_api_key,
         model=settings.transcribe_model,
@@ -248,23 +328,11 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
     memory = load_customer_memory(session, customer_id)
     stt, llm, tts, context, aggregators, injector, ack, actions, verifier = build_processors(settings, session, tts_provider=tts_provider)
     rtvi = RTVIProcessor()
+    vertex = settings.is_vertex
 
-    pipeline = Pipeline(
-        [
-            transport.input(),
-            rtvi,
-            stt,
-            aggregators.user(),
-            injector,
-            ack,
-            llm,
-            actions,
-            verifier,
-            tts,
-            transport.output(),
-            aggregators.assistant(),
-        ]
-    )
+    # None entries (stt, tts and ack on Vertex) are simply left out of the pipeline.
+    stages = [transport.input(), rtvi, stt, aggregators.user(), injector, ack, llm, actions, verifier, tts, transport.output(), aggregators.assistant()]
+    pipeline = Pipeline([p for p in stages if p is not None])
     task = PipelineTask(
         pipeline,
         params=PipelineParams(
@@ -288,10 +356,48 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
 
     actions._on_language_retry = ask_again_in_language
 
+    async def speak(text: str) -> None:
+        """Say something the application decided (welcome line, a correction, the web app's 'speak'). Meta: the TTS
+        service reads it. Vertex: there is no TTS service, so the Live model is asked to say it word for word."""
+        if vertex:
+            await task.queue_frames([say_note(text[:1200])])
+        else:
+            await task.queue_frames([TTSSpeakFrame(text=text[:1200])])
+
+    if vertex:
+        verifier.speak = speak
+
+    async def switch_role(mode: str) -> None:
+        """Vertex: the one Live service plays the other agent (prompt, tools, voice); reconnects with the resumption handle."""
+        await apply_role(
+            llm,
+            role=mode,
+            system_instruction=build_system_prompt(session.lang, session.accent, settings.vertex_model_live, mode),
+            tools=tools_for_role(mode),
+            voice=gemini_voice_for(session.active_persona()),
+            language=gemini_language_for(session.lang, session.accent),
+        )
+
     @rtvi.event_handler("on_client_ready")
     async def on_client_ready(rtvi_proc):
-        await rtvi_proc.set_bot_ready(
-            about={
+        if vertex:
+            about = {
+                "provider": "vertex",
+                "sttModel": settings.vertex_model_live,  # the Live model transcribes both sides itself
+                "llmModel": settings.vertex_model_live,
+                "guardianModel": settings.vertex_model_live,
+                "judgeModel": settings.vertex_model_judge,
+                "reasoningEffort": None,
+                "ttsVoice": gemini_voice_for(session.active_persona()),
+                "turnDetection": "pipecat-smart-turn-v3",
+                "vad": "silero",
+                "knowledgeChunks": len(KNOWLEDGE.chunks),
+                "guardianKnowledgeChunks": len(KNOWLEDGE_GUARDIAN.chunks),
+                "memoryFacts": len(memory.get("facts", [])),
+            }
+        else:
+            about = {
+                "provider": "meta",
                 "sttModel": settings.transcribe_model,
                 "llmModel": settings.spark_model,
                 "guardianModel": settings.spark_model if settings.guardian_provider == "spark" else (settings.guardian_model if llm.open_service else None),
@@ -303,12 +409,12 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                 "guardianKnowledgeChunks": len(KNOWLEDGE_GUARDIAN.chunks),
                 "memoryFacts": len(memory.get("facts", [])),
             }
-        )
+        await rtvi_proc.set_bot_ready(about=about)
         if memory.get("facts") or memory.get("summary"):
             await rtvi_proc.send_server_message({"type": "memory", **memory})
         await rtvi_proc.send_server_message({"type": "agent_role", "role": session.role, "name": AGENT_NAMES[session.role]})
         if auto_welcome:  # the web app may sequence its own greeting first and then ask via "speak"
-            await task.queue_frames([TTSSpeakFrame(text=WELCOME.get(session.lang, WELCOME["en"]))])
+            await speak(WELCOME.get(session.lang, WELCOME["en"]))
 
     @rtvi.event_handler("on_client_message")
     async def on_client_message(rtvi_proc, msg):
@@ -361,33 +467,50 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                 text = str(data.get("text") or "").strip()
                 if text:
                     session.turn_source = "text"
-                    await task.queue_frames([LLMMessagesAppendFrame(messages=[{"role": "user", "content": text}], run_llm=True)])
+                    if vertex:
+                        from pipecat.frames.frames import InputTextRawFrame
+
+                        # Typed text goes to the Live model as realtime input; the tracker records the turn.
+                        await task.queue_frames([InputTextRawFrame(text=text)])
+                    else:
+                        await task.queue_frames([LLMMessagesAppendFrame(messages=[{"role": "user", "content": text}], run_llm=True)])
             elif kind == "speak":
                 text = str(data.get("text") or "").strip()
                 if text:
-                    await task.queue_frames([TTSSpeakFrame(text=text[:1200])])
+                    await speak(text)
             elif kind == "set_voice":
                 if data.get("persona") in PERSONAS:
                     session.persona = data["persona"]
                 if data.get("accent") in ACCENTS:
                     session.accent = data["accent"]
-                tts.set_voice(*voice_for(session.active_persona(), session.lang, session.accent))
+                if vertex:
+                    # The voice is part of the Live connection; it changes at the next role switch or language change.
+                    llm._settings.voice = gemini_voice_for(session.active_persona())
+                    logger.info("[voice] vertex: persona voice stored; applies at the next reconnect")
+                else:
+                    tts.set_voice(*voice_for(session.active_persona(), session.lang, session.accent))
             elif kind == "set_mode":
                 # Two different agents share the session: switch the role (prompt, knowledge base, voice).
                 mode = data.get("mode")
                 if mode in AGENT_NAMES:
                     # Refused (RuntimeError, reported to the client below) before anything about the session changes.
-                    model, service = plan_mode_switch(mode, spark_service=llm.spark_service, open_service=llm.open_service, spark_model=settings.spark_model, guardian_model=settings.guardian_model, provider=settings.guardian_provider)
+                    if vertex:
+                        model, service = plan_mode_switch(mode, spark_service=llm, open_service=None, spark_model=settings.vertex_model_live, guardian_model=settings.vertex_model_live, provider="vertex")
+                    else:
+                        model, service = plan_mode_switch(mode, spark_service=llm.spark_service, open_service=llm.open_service, spark_model=settings.spark_model, guardian_model=settings.guardian_model, provider=settings.guardian_provider)
                     session.role = mode
                     session.llm_model = model
-                    await task.queue_frames([ManuallySwitchServiceFrame(service=service)])
                     session.last_kb_chunks = []
-                    tts.set_voice(*voice_for(session.active_persona(), session.lang, session.accent))
                     new_system = build_system_prompt(session.lang, session.accent, session.llm_model or settings.spark_model, session.role)
                     if context.messages and context.messages[0].get("role") == "system":
                         context.messages[0]["content"] = new_system
                     else:
                         context.messages.insert(0, {"role": "system", "content": new_system})
+                    if vertex:
+                        await switch_role(mode)
+                    else:
+                        await task.queue_frames([ManuallySwitchServiceFrame(service=service)])
+                        tts.set_voice(*voice_for(session.active_persona(), session.lang, session.accent))
                     await rtvi_proc.send_server_message({"type": "agent_role", "role": mode, "name": AGENT_NAMES[mode]})
             elif kind == "set_customer":
                 mem = load_customer_memory(session, str(data.get("customerId") or "").strip()[:64] or None)
@@ -407,8 +530,9 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
             elif kind == "set_language":
                 if data.get("lang") in LANGS:
                     session.lang = data["lang"]
-                    tts.set_voice(*voice_for(session.active_persona(), session.lang, session.accent))
-                    await stt.set_language_bias(LANGUAGE_BIAS[session.lang])
+                    if not vertex:
+                        tts.set_voice(*voice_for(session.active_persona(), session.lang, session.accent))
+                        await stt.set_language_bias(LANGUAGE_BIAS[session.lang])
                     # Refresh the system prompt immediately so Spark replies in the new language
                     # on this very turn rather than the next one.
                     new_system = build_system_prompt(session.lang, session.accent, session.llm_model or settings.spark_model, session.role)
@@ -416,6 +540,13 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                         context.messages[0]["content"] = new_system
                     else:
                         context.messages.insert(0, {"role": "system", "content": new_system})
+                    if vertex:
+                        # The Live connection's language and prompt are set at connect time: store them for the next
+                        # reconnect and tell the model now, so this very turn is answered in the new language.
+                        llm._settings.language = gemini_language_for(session.lang, session.accent)
+                        llm._settings.system_instruction = new_system
+                        llm._system_instruction_from_init = new_system
+                        await task.queue_frames([language_note(session.lang)])
             await rtvi_proc.send_server_response(msg, {"ok": True})
         except Exception as e:  # keep the session alive on bad client messages
             if debug_transcripts():

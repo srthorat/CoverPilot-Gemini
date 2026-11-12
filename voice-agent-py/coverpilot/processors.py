@@ -205,10 +205,18 @@ class ActionMarkerFilter(FrameProcessor):
         on_turn_complete: TurnCallback | None = None,
         on_escalate: EscalateCallback | None = None,
         on_language_retry: Callable[[], Awaitable[None]] | None = None,
+        strict_language: bool = True,
+        append_text_to_context: bool = True,
         **kwargs,
     ):
         super().__init__(**kwargs)
         self._session = session
+        # Meta: a Hindi or Marathi answer that comes back in English is dropped and asked for again. Vertex: the Live
+        # model is configured for the language, so a mismatch is only logged (a monitor, not a gate).
+        self._strict_language = strict_language
+        # Vertex: the Live service owns the conversation context, so the text it transcribes must not be appended
+        # again by the assistant aggregator (pipecat marks its LLMTextFrames append_to_context=False).
+        self._append_text_to_context = append_text_to_context
         self._on_language_retry = on_language_retry
         self._on_action = on_action
         self._on_turn_complete = on_turn_complete
@@ -287,6 +295,10 @@ class ActionMarkerFilter(FrameProcessor):
         elif isinstance(frame, LLMFullResponseEndFrame):
             await self._drain(final=True)
             await self._release_hold(force=True)
+            if not self._strict_language and self._session.reply_lang in ("hi", "mr") and self._spoken.strip():
+                ok, why = check_reply(self._spoken, self._session.reply_lang)
+                if not ok:
+                    logger.warning(f"[language] answer not in {self._session.reply_lang} ({why}); monitor only on this provider")
             if self._discard:
                 # Wrong language: nothing of this draft was spoken or shown. Close it quietly and ask once more.
                 self._in_response = False
@@ -352,7 +364,7 @@ class ActionMarkerFilter(FrameProcessor):
     async def _emit_text(self, text: str):
         if self._discard:
             return
-        if not self._checked and self._session.reply_lang in ("hi", "mr"):
+        if self._strict_language and not self._checked and self._session.reply_lang in ("hi", "mr"):
             # Hold the first sentence until its language is known; the voice waits for a whole sentence anyway,
             # so this costs no extra time before speech. Only the on-screen text of that sentence arrives together.
             self._hold += text
@@ -382,7 +394,10 @@ class ActionMarkerFilter(FrameProcessor):
             self._first_text_at = time.time()
         self._session.main_started = True
         self._spoken += text
-        await self.push_frame(LLMTextFrame(text=text))
+        out = LLMTextFrame(text=text)
+        if not self._append_text_to_context:
+            out.append_to_context = False
+        await self.push_frame(out)
         await self.push_frame(RTVIServerMessageFrame(data={"type": "agent_text", "delta": text}))
 
 
@@ -398,11 +413,18 @@ def settle_verdict(status: str, amended: Any, applied: list[dict[str, Any]]) -> 
 
 
 class WonderVerifier(FrameProcessor):
+    """The independent check of every applied action. Meta: Muse Wonder over the Meta Model API. Vertex: the judge
+    model (a different Gemini model from the actor) through coverpilot/vertex.py. Same prompt, same verdict
+    contract (approve, amend, reject, ask), same revert on reject, on both."""
+
     def __init__(self, session: SessionState, settings: Settings, **kwargs):
         super().__init__(**kwargs)
         self._session = session
         self._settings = settings
         self._counter = 0
+        # How a correction is spoken: a TTSSpeakFrame on Meta (there is a TTS service downstream); on Vertex bot.py
+        # replaces this with a note the Live model reads out, because no TTS service exists there.
+        self.speak: Callable[[str], Awaitable[None]] | None = None
         self._tasks: set[asyncio.Task] = set()
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
@@ -426,31 +448,39 @@ class WonderVerifier(FrameProcessor):
         t0 = time.time()
         title = action.get("actionTitle") or "form action"
         actions = action.get("fieldActions") or [action.get("fieldAction")]
+        if self._settings.model_provider == "vertex":
+            model = self._settings.vertex_model_judge
         await self.push_frame(RTVIServerMessageFrame(data={"type": "action_verification", "id": vid, "status": "pending", "model": model, "actionTitle": title}))
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
-                async with http.post(
-                    f"{self._settings.meta_base_url}/chat/completions",
-                    headers={"Authorization": f"Bearer {self._settings.meta_api_key}", "Content-Type": "application/json"},
-                    json={
-                        "model": model,
-                        "temperature": 0,
-                        "reasoning_effort": "low",
-                        "messages": [
-                            {"role": "system", "content": VERIFIER_SYSTEM_PROMPT},
-                            {
-                                "role": "user",
-                                "content": f"RECENT CUSTOMER TURNS (oldest first): {json.dumps(user_turns, ensure_ascii=False)}\nLIVE SCREEN STATE: {json.dumps(self._session.screen_state or {}, ensure_ascii=False)}\nAPPLIED ACTIONS: {json.dumps(actions, ensure_ascii=False)}",
-                            },
-                        ],
-                    },
-                ) as res:
-                    if res.status != 200:
-                        logger.error(f"[wonder] HTTP {res.status}: {(await res.text())[:300]}")
-                        raise RuntimeError(f"Meta API request failed (HTTP {res.status})")
-                    data = await res.json()
-            usage = data.get("usage") or {}
-            raw = (data.get("choices") or [{}])[0].get("message", {}).get("content", "") or ""
+            if self._settings.model_provider == "vertex":
+                from .vertex import vertex_judge
+
+                raw, usage = await vertex_judge(self._settings, user_turns=user_turns, screen_state=self._session.screen_state or {}, actions=actions)
+                data = None
+            else:
+              async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
+                  async with http.post(
+                      f"{self._settings.meta_base_url}/chat/completions",
+                      headers={"Authorization": f"Bearer {self._settings.meta_api_key}", "Content-Type": "application/json"},
+                      json={
+                          "model": model,
+                          "temperature": 0,
+                          "reasoning_effort": "low",
+                          "messages": [
+                              {"role": "system", "content": VERIFIER_SYSTEM_PROMPT},
+                              {
+                                  "role": "user",
+                                  "content": f"RECENT CUSTOMER TURNS (oldest first): {json.dumps(user_turns, ensure_ascii=False)}\nLIVE SCREEN STATE: {json.dumps(self._session.screen_state or {}, ensure_ascii=False)}\nAPPLIED ACTIONS: {json.dumps(actions, ensure_ascii=False)}",
+                              },
+                          ],
+                      },
+                  ) as res:
+                      if res.status != 200:
+                          logger.error(f"[wonder] HTTP {res.status}: {(await res.text())[:300]}")
+                          raise RuntimeError(f"Meta API request failed (HTTP {res.status})")
+                      data = await res.json()
+              usage = data.get("usage") or {}
+              raw = (data.get("choices") or [{}])[0].get("message", {}).get("content", "") or ""
             cleaned = re.sub(r"```(?:json)?", "", raw, flags=re.I).replace("```", "").strip()
             s, e = cleaned.find("{"), cleaned.rfind("}")
             verdict = json.loads(cleaned[s : e + 1]) if s >= 0 and e > s else {"verdict": "approve", "reason": raw[:120]}
@@ -481,7 +511,10 @@ class WonderVerifier(FrameProcessor):
                 )
             )
             if status != "approve" and reason:
-                await self.push_frame(TTSSpeakFrame(text=reason))
+                if self.speak is not None:
+                    await self.speak(reason)
+                else:
+                    await self.push_frame(TTSSpeakFrame(text=reason))
                 if status == "amend" and isinstance(amended, dict):
                     await self.push_frame(
                         RTVIServerMessageFrame(
