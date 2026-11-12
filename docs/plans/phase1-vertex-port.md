@@ -5,14 +5,15 @@ Written 12 Nov 2026. Hosted Google models on Vertex AI, one project, one service
 ## Decisions
 
 - **Provider switch:** `MODEL_PROVIDER=meta|vertex` (default `meta` until credentials exist; then `vertex`). One switch for the web app and the agent. No silent fallback between providers: a Vertex error is a Vertex error.
-- **Credentials:** `GOOGLE_APPLICATION_CREDENTIALS=/path/to/sa.json` (Application Default Credentials), `GOOGLE_CLOUD_PROJECT=<project-id>`, `GOOGLE_CLOUD_LOCATION=<location>`. Never an API key in production. The JSON file lives outside the repo; on the host it goes in `secrets/` next to `.env.local` and is mounted read-only.
-- **Location:** Pipecat 1.14's Vertex service documents `global` as the only location serving the Gemini 3 series, with regional endpoints serving the 2.5 series. Decision (12 Nov 2026): `GOOGLE_CLOUD_LOCATION=global`, and only the latest 3.x series models; the 2.5 series is never used, at any location. The plan's earlier Mumbai-residency claim is withdrawn; residency waits for regional 3.x availability.
+- **Credentials:** `GOOGLE_APPLICATION_CREDENTIALS=/path/to/sa.json` (Application Default Credentials), `GOOGLE_CLOUD_PROJECT=<project-id>`, `GOOGLE_CLOUD_LOCATION=<location>` for the text, judge and image models, and `VERTEX_LIVE_LOCATION=<location>` for the Live model, because they are not served from the same place (see below). Never an API key in production. The JSON file lives outside the repo; on the host it goes in `secrets/` next to `.env.local` and is mounted read-only.
+- **Location:** Pipecat 1.14's Vertex service documents `global` as the only location serving the Gemini 3 series, with regional endpoints serving the 2.5 series. Decision (12 Nov 2026): `GOOGLE_CLOUD_LOCATION=global` for `gemini-3.8-flash`, `gemini-3.6-flash` and `gemini-3.1-flash-image` (verified with a service account on 12 Nov: JSON replies in 1.3 to 1.7 s, a PNG in 8 s). **The Live model is the exception:** `gemini-3.8-live` is not published on the `global` endpoint (the Live API websocket returns "model not found" there) and is served from `us-central1` and the `us` and `eu` multi-regions per its Vertex model page; `VERTEX_LIVE_LOCATION=us-central1`. Only the latest 3.x series models; the 2.5 series is never used, at any location. The plan's earlier Mumbai-residency claim is withdrawn; residency waits for regional 3.x availability.
 - **Model IDs (pinned in env, never a family name):**
   - `VERTEX_MODEL_LIVE=gemini-3.8-live` (both agents' voice; transcripts; tools)
   - `VERTEX_MODEL_FLASH=gemini-3.8-flash` (documents, boxes, extraction)
   - `VERTEX_MODEL_JUDGE=gemini-3.6-flash` (the independent side: review, judge, second vote)
   - `VERTEX_MODEL_IMAGE=gemini-3.1-flash-image` (policy card)
   - `VERTEX_LIVE_VOICE=Charon` (default voice id; per-persona map later)
+  - `VERTEX_LIVE_LOCATION=us-central1` (the Live model's region; the others use `GOOGLE_CLOUD_LOCATION`)
 - **Clients:** web app `@google/genai` constructed with `{ vertexai: true, project, location }` (reads ADC); agent `google-genai` (the `google` extra of pipecat-ai) and Pipecat's `GeminiLiveVertexLLMService` and `GoogleVertexLLMService`.
 
 ## Web app (omni_browse)
