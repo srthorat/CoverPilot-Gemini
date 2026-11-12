@@ -14,6 +14,7 @@ const LABELS: Array<[RegExp, string]> = [
   [/gemini-3\.8-live/i, 'Gemini 3.8 Live'],
   [/gemini-3\.8-flash/i, 'Gemini 3.8 Flash'],
   [/gemini-3\.6-flash/i, 'Gemini 3.6 Flash'],
+  [/gemini-3\.5-flash-lite/i, 'Gemini 3.5 Flash-Lite'],
   [/gemini-3\.1-flash-image/i, 'Gemini 3.1 Flash Image'],
   [/gemini-4-argon/i, 'Gemini 4 Argon'],
   [/^gemini-/i, 'Gemini'],
@@ -42,7 +43,7 @@ const ROLE_LABELS: Record<'meta' | 'vertex', Record<ModelRole, string>> = {
     agent: 'Gemini 3.8 Live',
     guardian: 'Gemini 3.6 Flash',
     judge: 'Gemini 3.6 Flash',
-    vision: 'Gemini 3.8 Flash',
+    vision: 'Gemini 3.5 Flash-Lite',
     image: 'Gemini 3.1 Flash Image',
     asr: 'Gemini 3.8 Live',
     tts: 'Gemini 3.8 Live',
@@ -56,5 +57,5 @@ export function roleLabel(role: ModelRole): string {
 
 /** The one-line runtime strip shown on the landing page and the presenter footer. */
 export function runtimeStrip(): string {
-  return MODEL_PROVIDER_PUBLIC === 'vertex' ? 'Gemini 3.8 Live · Gemini 3.8 Flash · Gemini 3.6 Flash · Gemini 3.1 Flash Image' : 'Muse Spark · Muse Spark Open · Muse Voice Transcribe · Muse Wonder · SAM 3.1 · Muse Image';
+  return MODEL_PROVIDER_PUBLIC === 'vertex' ? 'Gemini 3.8 Live · Gemini 3.5 Flash-Lite · Gemini 3.6 Flash · Gemini 3.1 Flash Image' : 'Muse Spark · Muse Spark Open · Muse Voice Transcribe · Muse Wonder · SAM 3.1 · Muse Image';
 }

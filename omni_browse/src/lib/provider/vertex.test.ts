@@ -4,14 +4,14 @@ import { boxesToItems, createVertexProvider, imageSize, toContents, toProviderEr
 import { ProviderConfigError, ProviderError } from './types.ts';
 
 const ENV = { GOOGLE_CLOUD_PROJECT: 'test-project', GOOGLE_CLOUD_LOCATION: 'global' };
-function withEnv<T>(vars: Record<string, string>, fn: () => T): T {
+async function withEnv<T>(vars: Record<string, string>, fn: () => T | Promise<T>): Promise<T> {
   const saved: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(vars)) {
     saved[k] = process.env[k];
     process.env[k] = v;
   }
   try {
-    return fn();
+    return await fn();
   } finally {
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete process.env[k];
@@ -46,8 +46,8 @@ function fakeClient(reply: GenerateResult | (() => GenerateResult), seen: Genera
   });
 }
 
-test('vertexEnv refuses to run without a project', () => {
-  withEnv({ GOOGLE_CLOUD_PROJECT: '' }, () => {
+test('vertexEnv refuses to run without a project', async () => {
+  await withEnv({ GOOGLE_CLOUD_PROJECT: '' }, () => {
     const p = createVertexProvider(fakeClient({ text: '{}' }));
     assert.throws(() => p.models, ProviderConfigError);
   });
@@ -73,10 +73,24 @@ test('jsonFromText parses JSON, tolerates code fences, uses the flash model and 
     const out = await p.jsonFromText<{ a: number }>([{ role: 'system', content: 's' }, { role: 'user', content: 'u' }], { reasoningEffort: 'low', temperature: 0 });
     assert.deepEqual(out.data, { a: 1 });
     assert.equal(out.model, 'gemini-3.8-flash-001');
-    assert.equal(calls[0].model, 'gemini-3.8-flash');
+    assert.equal(calls[0].model, 'gemini-3.5-flash-lite');
     assert.equal(calls[0].config?.responseMimeType, 'application/json');
+    assert.deepEqual(calls[0].config?.thinkingConfig, { thinkingBudget: 0 });
     assert.equal(calls[0].config?.temperature, 0);
     assert.equal(calls[0].config?.systemInstruction, 's');
+  });
+});
+
+test('VERTEX_THINKING_BUDGET sets the budget on text calls and never on image generation', async () => {
+  await withEnv({ ...ENV, VERTEX_THINKING_BUDGET: '512' }, async () => {
+    const calls: Array<{ model: string; config?: Record<string, unknown> }> = [];
+    const p = createVertexProvider(fakeClient({ text: '{"a":1}', candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AA' } }] } }] }, [], calls));
+    await p.jsonFromText([{ role: 'user', content: 'u' }]);
+    await p.narrate([{ role: 'user', content: 'u' }]);
+    await p.generateImage('x');
+    assert.deepEqual(calls[0].config?.thinkingConfig, { thinkingBudget: 512 });
+    assert.deepEqual(calls[1].config?.thinkingConfig, { thinkingBudget: 512 });
+    assert.equal(calls[2].config?.thinkingConfig, undefined);
   });
 });
 

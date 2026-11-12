@@ -43,7 +43,7 @@ const SAMPLE_IDS = { aadhaar: '432187659012', pan: 'ABCPS1234K' } as const;
 // What each model does in the Vertex AI build (the Meta list is inline where it is rendered).
 const VERTEX_MODEL_CARDS = [
   { name: 'Gemini 3.8 Live', tag: 'Vertex AI', does: 'Hears the customer, speaks the reply, handles interruptions, transcribes both sides and calls the typed form actions as tools, in English, Hindi or Marathi.', role: 'Both agents\' voice: the OmniCB co-browse agent and the Integrity Guardian, with different instructions and voices.' },
-  { name: 'Gemini 3.8 Flash', tag: 'Vertex AI', does: 'Reads redacted documents, finds the photo, signature, QR code and ID-number boxes on blurred copies, and extracts a policy or a letter into typed facts with page numbers.', role: 'Document reading after the private parts are hidden; the privacy shield\'s locator.' },
+  { name: 'Gemini 3.5 Flash-Lite', tag: 'Vertex AI', does: 'Reads redacted documents, finds the photo, signature, QR code and ID-number boxes on blurred copies, and extracts a policy or a letter into typed facts with page numbers.', role: 'Document reading after the private parts are hidden; the privacy shield\'s locator.' },
   { name: 'Gemini 3.6 Flash', tag: 'Vertex AI, a different model from the agent', does: 'Reviews the whole masked policy document and checks each action the agent took: approve, amend, reject, or ask. Rejected actions are reverted.', role: 'The independent side: the Integrity Guardian review, the action judge, and the audit certificate narrative.' },
   { name: 'Gemini 3.1 Flash Image', tag: 'Vertex AI', does: 'Generates the personalised policy summary card.', role: 'Policy card at the end of the application.' },
 ];

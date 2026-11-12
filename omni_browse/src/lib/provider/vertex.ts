@@ -6,7 +6,7 @@
 // reviewer never shares a model with the agent whose work it checks.
 
 import { GoogleGenAI } from '@google/genai';
-import { ProviderConfigError, ProviderError, extractJsonObject, type ChatMessage, type LocateResult, type LocatedItem, type ModelProvider, type ReasoningEffort, type Usage } from './types.ts';
+import { ProviderConfigError, ProviderError, extractJsonObject, type ChatMessage, type LocateResult, type LocatedItem, type ModelProvider, type Usage } from './types.ts';
 
 export class VertexApiError extends ProviderError {
   constructor(status: number, body: string) {
@@ -17,6 +17,8 @@ export class VertexApiError extends ProviderError {
 export interface VertexEnv {
   project: string;
   location: string;
+  /** Thinking tokens per text call; 0 (the default) turns thinking off, which is fastest and gives cleaner JSON. */
+  thinkingBudget: number;
   flashModel: string;
   judgeModel: string;
   imageModel: string;
@@ -30,7 +32,8 @@ export function vertexEnv(): VertexEnv {
   return {
     project,
     location: (process.env.GOOGLE_CLOUD_LOCATION || 'global').trim(),
-    flashModel: (process.env.VERTEX_MODEL_FLASH || 'gemini-3.8-flash').trim(),
+    thinkingBudget: Math.max(0, parseInt(process.env.VERTEX_THINKING_BUDGET || '0', 10) || 0),
+    flashModel: (process.env.VERTEX_MODEL_FLASH || 'gemini-3.5-flash-lite').trim(),
     judgeModel: (process.env.VERTEX_MODEL_JUDGE || 'gemini-3.6-flash').trim(),
     imageModel: (process.env.VERTEX_MODEL_IMAGE || 'gemini-3.1-flash-image').trim(),
     liveModel: (process.env.VERTEX_MODEL_LIVE || 'gemini-3.8-live').trim(),
@@ -95,8 +98,6 @@ export function toContents(messages: ChatMessage[]): { systemInstruction?: strin
   }
   return { systemInstruction: system.length ? system.join('\n\n') : undefined, contents };
 }
-
-const THINKING: Record<ReasoningEffort, string> = { minimal: 'MINIMAL', low: 'LOW', medium: 'MEDIUM', high: 'HIGH', xhigh: 'HIGH', max: 'HIGH' };
 
 function usageOf(r: GenerateResult): Usage | undefined {
   const u = r.usageMetadata;
@@ -192,14 +193,13 @@ export function createVertexProvider(client: () => VertexClient = defaultClient)
 
     async jsonFromText(messages, opts = {}) {
       const env = vertexEnv();
-      const effort = opts.reasoningEffort ?? ((process.env.META_REASONING_EFFORT || 'low') as ReasoningEffort);
       const r = await generate(
         env.flashModel,
         messages,
         {
           responseMimeType: 'application/json',
           temperature: opts.temperature ?? 0.2,
-          thinkingConfig: { thinkingLevel: THINKING[effort] ?? 'LOW' },
+          thinkingConfig: { thinkingBudget: env.thinkingBudget },
           ...(opts.maxTokens ? { maxOutputTokens: opts.maxTokens } : {}),
         },
         env.timeoutMs,
@@ -223,6 +223,7 @@ export function createVertexProvider(client: () => VertexClient = defaultClient)
             ...(systemInstruction ? { systemInstruction } : {}),
             abortSignal: opts.signal ?? AbortSignal.timeout(env.timeoutMs),
             temperature: opts.temperature ?? 0.2,
+            thinkingConfig: { thinkingBudget: env.thinkingBudget },
             ...(opts.maxTokens ? { maxOutputTokens: opts.maxTokens } : {}),
           },
         });
@@ -248,7 +249,7 @@ export function createVertexProvider(client: () => VertexClient = defaultClient)
       const r = await generate(
         env.flashModel,
         [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: imageDataUrl } }] }],
-        { responseMimeType: 'application/json', temperature: 0, thinkingConfig: { thinkingLevel: 'LOW' } },
+        { responseMimeType: 'application/json', temperature: 0, thinkingConfig: { thinkingBudget: env.thinkingBudget } },
         env.timeoutMs
       );
       const raw = (r.text ?? '').replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
@@ -272,13 +273,13 @@ export function createVertexProvider(client: () => VertexClient = defaultClient)
 
     async reviewDocument(messages, { timeoutMs }) {
       const env = vertexEnv();
-      const r = await generate(env.judgeModel, messages, { responseMimeType: 'application/json', temperature: 0, maxOutputTokens: 8000, thinkingConfig: { thinkingLevel: 'LOW' } }, timeoutMs);
+      const r = await generate(env.judgeModel, messages, { responseMimeType: 'application/json', temperature: 0, maxOutputTokens: 8000, thinkingConfig: { thinkingBudget: env.thinkingBudget } }, timeoutMs);
       return { raw: r.text ?? '', model: r.modelVersion || env.judgeModel, usage: usageOf(r) };
     },
 
     async narrate(messages, opts = {}) {
       const env = vertexEnv();
-      const r = await generate(env.judgeModel, messages, { responseMimeType: 'application/json', temperature: 0.2, thinkingConfig: { thinkingLevel: 'LOW' } }, opts.timeoutMs ?? 40000);
+      const r = await generate(env.judgeModel, messages, { responseMimeType: 'application/json', temperature: 0.2, thinkingConfig: { thinkingBudget: env.thinkingBudget } }, opts.timeoutMs ?? 40000);
       return { raw: r.text ?? '', model: r.modelVersion || env.judgeModel };
     },
 
