@@ -389,7 +389,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     const w = welcomeRef.current;
     if (w.spoken || !w.greetingDone || !w.ready || !w.text) return;
     w.spoken = true;
-    agentRef.current?.speakLocal(w.text, w.lang);
+    agentRef.current?.speakLocal(w.text, w.lang, { greeting: true });
   };
   const lastGuidanceRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
   const [memoryFacts, setMemoryFacts] = useState<string[]>([]);

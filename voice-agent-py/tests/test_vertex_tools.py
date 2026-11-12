@@ -5,7 +5,7 @@ import asyncio
 import re
 from types import SimpleNamespace
 
-from pipecat.frames.frames import InputTextRawFrame, TranscriptionFrame
+from pipecat.frames.frames import LLMMessagesAppendFrame, InputTextRawFrame, TranscriptionFrame
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 
@@ -206,7 +206,7 @@ def test_tracker_records_voice_and_typed_turns_but_not_application_notes():
         (TranscriptionFrame(text="mera naam Rahul hai", user_id="", timestamp=""), FrameDirection.UPSTREAM),
         (say_note("नमस्ते"), FrameDirection.DOWNSTREAM),
         (language_note("mr"), FrameDirection.DOWNSTREAM),
-        (InputTextRawFrame(text="what is the grace period"), FrameDirection.DOWNSTREAM),
+        (LLMMessagesAppendFrame(messages=[{"role": "user", "content": "what is the grace period"}], run_llm=True), FrameDirection.DOWNSTREAM),
     ])
     turns = [f.data for f, _ in pushed if isinstance(f, RTVIServerMessageFrame) and f.data.get("type") == "user_turn"]
     assert [t["source"] for t in turns] == ["voice", "text"]
@@ -214,7 +214,9 @@ def test_tracker_records_voice_and_typed_turns_but_not_application_notes():
     assert session.last_user_text == "what is the grace period"
     # every frame, including the notes, still travels on in its own direction
     assert len([f for f, _ in pushed if not isinstance(f, RTVIServerMessageFrame)]) == 4
-    assert say_note("x").text.startswith(NOTE_PREFIX) and language_note("hi").text.startswith(NOTE_PREFIX)
+    # notes are appended user messages that run the model (realtime text input never completes a Live turn)
+    for note in (say_note("x"), language_note("hi")):
+        assert isinstance(note, LLMMessagesAppendFrame) and note.run_llm and note.messages[0]["content"].startswith(NOTE_PREFIX)
 
 
 def test_voices_and_languages_map_to_gemini_names():
@@ -259,3 +261,158 @@ def test_live_service_settings_carry_no_thinking_config(monkeypatch, tmp_path):
     assert captured["inference_on_context_initialization"] is False
     # thinking left at NOT_GIVEN: nothing about thinking is sent on the Live session
     assert type(fields["thinking"]).__name__ == "NotGiven"
+
+
+def test_typed_text_for_the_reviewer_carries_the_matching_policy_pages_as_a_note():
+    from coverpilot.knowledge import KnowledgeBase  # noqa: F401  (import check only)
+    from coverpilot.vertex import policy_chunks, policy_hits, typed_text_messages
+
+    class Chunk:
+        def __init__(self, heading, text):
+            self.heading, self.text = heading, text
+
+    class Doc:
+        def search(self, query, k=3, min_score=0.3):
+            return [(0.9, Chunk("page 4", "Death by suicide within 12 months: at least 80% of premiums paid."))] if "suicide" in query else []
+
+        def matched_terms(self, query, chunk):
+            return ["suicide"]
+
+    s = SessionState()
+    s.role, s.policy_doc, s.policy_name = "guardian", Doc(), "sample-policy.pdf"
+    msgs = typed_text_messages(s, "what is refunded on suicide in the first year?")
+    assert msgs[0] == {"role": "user", "content": "what is refunded on suicide in the first year?"}
+    assert len(msgs) == 2 and msgs[1]["content"].startswith(NOTE_PREFIX) and "[page 4]" in msgs[1]["content"] and "80%" in msgs[1]["content"]
+    chunks = policy_chunks(s, "suicide", policy_hits(s, "suicide"))
+    assert chunks and chunks[0]["doc"] is True and chunks[0]["label"] == "Your policy › page 4"
+    # No match, or the co-browsing agent (which never reads the document): the question alone.
+    assert typed_text_messages(s, "what is a rider?") == [{"role": "user", "content": "what is a rider?"}]
+    s.role = "cobrowse"
+    assert typed_text_messages(s, "suicide clause?")[0] == {"role": "user", "content": "suicide clause?"}
+    assert not any("uploaded policy" in m["content"] for m in typed_text_messages(s, "suicide clause?"))
+
+
+def test_a_fresh_screenshot_rides_with_the_typed_question_as_an_inline_image():
+    import base64
+    import io
+
+    from PIL import Image
+
+    from coverpilot.vertex import message_image, message_text, typed_text_messages
+
+    buf = io.BytesIO()
+    Image.new("RGB", (6, 4), (120, 80, 200)).save(buf, format="PNG")
+    url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    s = SessionState()
+    s.set_screenshot(url)
+    msgs = typed_text_messages(s, "what colour is the button?")
+    assert len(msgs) == 3 and msgs[1] == {"role": "user", "content": "what colour is the button?"}
+    assert msgs[2]["content"].startswith(NOTE_PREFIX + "CONFIRMATIONS RIGHT NOW: none waiting")
+    note = msgs[0]
+    assert message_text(note).startswith(NOTE_PREFIX)
+    mime, data = message_image(note)
+    assert mime == "image/png" and data == buf.getvalue()
+    # The reviewer never gets the screen; a stale screenshot is not attached either.
+    s.role = "guardian"
+    assert typed_text_messages(s, "what colour is the button?") == [{"role": "user", "content": "what colour is the button?"}]
+    s.role, s.screenshot_at = "cobrowse", 0.0
+    msgs = typed_text_messages(s, "what colour is the button?")
+    assert msgs[0] == {"role": "user", "content": "what colour is the button?"} and len(msgs) == 2
+    s.screen_state = {"pendingApprovals": [{"item": "Smoking status"}]}
+    assert "1 still waiting" in typed_text_messages(s, "anything to confirm?")[1]["content"] and "Smoking status" in typed_text_messages(s, "x")[1]["content"]
+    assert message_image({"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,not-base64!!"}}]}) is None
+
+
+def test_the_tracker_records_the_question_but_not_the_screenshot_note():
+    import base64
+
+    from coverpilot.vertex import typed_text_messages
+
+    s = SessionState()
+    s.set_screenshot("data:image/png;base64," + base64.b64encode(b"x").decode())
+    tracker = VertexTurnTracker(s)
+    pushed = []
+
+    async def push(frame, direction=FrameDirection.DOWNSTREAM):
+        pushed.append(frame)
+
+    tracker.push_frame = push
+    asyncio.run(tracker.process_frame(LLMMessagesAppendFrame(messages=typed_text_messages(s, "What colour is it?"), run_llm=True), FrameDirection.DOWNSTREAM))
+    assert s.last_user_text == "What colour is it?"
+    turns = [f for f in pushed if isinstance(f, RTVIServerMessageFrame) and f.data.get("type") == "user_turn"]
+    assert len(turns) == 1 and turns[0].data["text"] == "What colour is it?"
+
+
+def test_a_greeting_is_dropped_once_the_customer_has_spoken_but_other_lines_are_not():
+    from coverpilot.session import late_greeting
+
+    s = SessionState()
+    welcome = {"text": "Welcome! Your secure live session is connected.", "lang": "en", "greeting": True}
+    assert late_greeting(welcome, s) is False  # nothing asked yet: the welcome is spoken
+    s.user_turns = ["What is the grace period?"]
+    assert late_greeting(welcome, s) is True
+    assert late_greeting({"text": "Okay, switching to English. We are on step 1.", "lang": "en"}, s) is False  # not a greeting
+
+
+def test_the_live_seed_carries_memory_and_the_turns_before_a_pause_as_one_note():
+    from coverpilot.session import render_prior_turns
+    from coverpilot.vertex import seed_messages
+
+    s = SessionState()
+    assert seed_messages(s, "SYSTEM") == [{"role": "system", "content": "SYSTEM"}]
+    s.prior_turns_text = render_prior_turns([{"role": "user", "text": "What is the grace period?"}, {"role": "agent", "text": "15 days for monthly mode."}])
+    s.memory_text = "KNOWN ABOUT THIS CUSTOMER: prefers Hindi."
+    msgs = seed_messages(s, "SYSTEM")
+    assert len(msgs) == 2 and msgs[1]["role"] == "user" and msgs[1]["content"].startswith(NOTE_PREFIX)
+    assert "prefers Hindi" in msgs[1]["content"] and "Customer: What is the grace period?" in msgs[1]["content"]
+    assert "do not greet the customer again" in msgs[1]["content"]
+
+
+def test_the_live_prompt_teaches_tools_not_the_text_action_protocol():
+    from coverpilot.prompt import ACTION_MARKER, build_system_prompt
+
+    for role in ("cobrowse", "guardian"):
+        meta = build_system_prompt("en", "in", "m", role)
+        live = build_system_prompt("en", "in", "m", role, tools=True)
+        assert "OUTPUT FORMAT (strict)" in meta and "OUTPUT FORMAT (strict)" not in live
+        assert f"never write {ACTION_MARKER}" in live and "get_screen_state" in live
+    live_cb = build_system_prompt("en", "in", "m", "cobrowse", tools=True)
+    assert "apply_actions(" in live_cb and '"type":"fill"' in live_cb and "field-city" in live_cb  # the shapes and target ids survive
+    live_g = build_system_prompt("en", "in", "m", "guardian", tools=True)
+    assert "apply_actions" not in live_g and "never claim to have changed" in live_g and "search_policy(" in live_g
+
+
+def test_a_guardian_text_action_cannot_change_the_application_but_a_cobrowse_one_passes():
+    from pipecat.frames.frames import LLMFullResponseEndFrame, LLMFullResponseStartFrame, LLMTextFrame
+
+    from coverpilot.processors import ActionMarkerFilter
+    from coverpilot.prompt import ACTION_MARKER
+
+    async def drive(role: str, payload: str):
+        s = SessionState()
+        s.role = role
+        s.screen_state = {"activeStep": 1, "pendingApprovals": []}
+        handlers = VertexToolHandlers(s, kbs={})
+        applied, pushed = [], []
+
+        async def on_action(action, before):
+            applied.append(action)
+
+        async def push(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        f = ActionMarkerFilter(s, strict_language=False, append_text_to_context=False, gate=handlers.gate_text_action, on_action=on_action)
+        f.push_frame = push
+        for frame in (LLMFullResponseStartFrame(), LLMTextFrame("Okay. " + ACTION_MARKER + " " + payload), LLMFullResponseEndFrame()):
+            await f.process_frame(frame, FrameDirection.DOWNSTREAM)
+        acts = [fr.data for fr in pushed if isinstance(fr, RTVIServerMessageFrame) and fr.data.get("type") == "action"]
+        return applied, acts
+
+    fill = '{"targetElementId":"field-city","actionTitle":"Fill city","fieldAction":{"type":"fill","field":"city","value":"Mumbai"}}'
+    applied, acts = asyncio.run(drive("guardian", fill))
+    assert applied == [] and all(not a.get("fieldActions") for a in acts)  # the reviewer never fills anything
+    applied, acts = asyncio.run(drive("cobrowse", fill))
+    assert len(applied) == 1 and applied[0]["fieldActions"][0]["value"] == "Mumbai" and acts  # the co-browsing agent may, then the judge checks
+    move = '{"targetElementId":null,"actionTitle":"Back to step 1","fieldAction":{"type":"navigate","step":1}}'
+    applied, acts = asyncio.run(drive("guardian", move))
+    assert len(applied) == 1 and applied[0]["fieldActions"] == [{"type": "navigate", "step": 1}]  # a review move is allowed

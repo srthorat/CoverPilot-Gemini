@@ -37,6 +37,7 @@ from pipecat.frames.frames import (
     Frame,
     InterruptionWorkerFrame,
     LLMMessagesAppendFrame,
+    LLMRunFrame,
     TTSSpeakFrame,
 )
 from pipecat.pipeline.llm_switcher import LLMSwitcher
@@ -44,6 +45,7 @@ from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.service_switcher import ManuallySwitchServiceFrame
 from pipecat.pipeline.task import PipelineParams, PipelineTask
+from pipecat.processors.frame_processor import FrameDirection
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import (
     LLMContextAggregatorPair,
@@ -82,6 +84,7 @@ from coverpilot.session import (
     LANGUAGE_BIAS,
     PERSONAS,
     SessionState,
+    late_greeting,
     normalise_lang,
     render_prior_turns,
     voice_for,
@@ -94,7 +97,11 @@ from coverpilot.vertex import (
     gemini_voice_for,
     language_note,
     say_note,
+    seed_messages,
+    as_tools_schema,
+    live_service_class,
     tools_for_role,
+    typed_text_messages,
 )
 
 AUDIO_IN_RATE = 16000  # Silero + Smart Turn need 16 kHz
@@ -129,14 +136,16 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
     function calls). Returns the same tuple shape as the Meta path with stt, tts, injector and ack set to None."""
     from pipecat.services.google.gemini_live.vertex.llm import GeminiLiveVertexLLMService
 
+    LiveService = live_service_class()  # pipecat's service, plus appended messages that carry the screenshot
+
     role = session.role
-    system = build_system_prompt(session.lang, session.accent, settings.vertex_model_live, role)
+    system = build_system_prompt(session.lang, session.accent, settings.vertex_model_live, role, tools=True)
     tools = tools_for_role(role)
-    llm = GeminiLiveVertexLLMService(
+    llm = LiveService(
         credentials_path=settings.google_credentials_path,
         project_id=settings.google_project,
         location=settings.vertex_live_location,
-        tools=tools,
+        tools=as_tools_schema(tools),
         settings=GeminiLiveVertexLLMService.Settings(
             model=settings.vertex_model_live,
             system_instruction=system,
@@ -147,15 +156,14 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
         # The welcome line is sent by bot.py (auto_welcome) or by the web app; the model must not greet on its own.
         inference_on_context_initialization=False,
     )
+    llm._coverpilot_role = role  # the role it was built for; apply_role skips a switch to the same role
     # The context carries the conversation for the aggregators and the presenter; the Live service keeps its own.
-    context = LLMContext([{"role": "system", "content": system}])
+    context = LLMContext(seed_messages(session, system))  # system prompt, plus memory and the turns before a pause
+    # Turn detection and barge-in are Gemini Live's: audio streams to the model continuously and its server-side VAD
+    # ends the turn and raises the interruption. No local Silero VAD on this path (it would only second-guess the server).
     aggregators = LLMContextAggregatorPair(
         context,
-        user_params=LLMUserAggregatorParams(
-            vad_analyzer=SileroVADAnalyzer(params=VADParams(confidence=0.8, start_secs=0.4, stop_secs=0.2, min_volume=0.6)),
-            user_turn_stop_timeout=2.0,
-            empty_user_turn=None,
-        ),
+        user_params=LLMUserAggregatorParams(empty_user_turn=None),
     )
     verifier = WonderVerifier(session, settings)
     session.llm_model = settings.vertex_model_live
@@ -175,9 +183,12 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
         case_tasks.add(task)
         task.add_done_callback(case_tasks.discard)
 
-    # Transcript, usage and language monitor; the marker never appears on this provider, so no action parsing.
-    actions = ActionMarkerFilter(session, strict_language=False, append_text_to_context=False)
+    # Transcript, usage and language monitor. The tools are the intended way to act, but the Live model sometimes writes
+    # the text protocol anyway; such an action goes through the same role and step gate as the tools, then the judge.
     handlers = VertexToolHandlers(session, kbs={"cobrowse": KNOWLEDGE, "guardian": KNOWLEDGE_GUARDIAN}, on_action=verifier.verify, on_escalate=on_escalate)
+    actions = ActionMarkerFilter(
+        session, strict_language=False, append_text_to_context=False, gate=handlers.gate_text_action, on_action=verifier.verify, on_escalate=on_escalate
+    )
     handlers.register(llm)
     tracker = VertexTurnTracker(session)
     llm.cp_handlers = handlers  # kept on the service so a role switch can re-register after a reconnect
@@ -356,11 +367,30 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
 
     actions._on_language_retry = ask_again_in_language
 
+    async def send_to_model(frame) -> None:
+        """Hand an appended user message (typed text, an application note) to the model. Meta: through the pipeline.
+        Vertex: injected at the turn tracker, just before the Live service, because the user aggregator swallows
+        LLMMessagesAppendFrame and the Live service would never see it after the first turn (measured 12 Nov 2026)."""
+        if vertex:
+            # A message that arrives while the Live session is (re)connecting would be folded into the connect-time
+            # seed, which is sent without inference, and never answered (AC-05 and AC-07 failed exactly so). Wait for
+            # the session to be ready, then append: the service sends it and the turn is completed through the
+            # assistant aggregator's context push.
+            for _ in range(100):
+                if getattr(llm, "_session", None) is not None and getattr(llm, "_ready_for_realtime_input", True):
+                    break
+                await asyncio.sleep(0.1)
+            else:
+                logger.warning("[vertex] Live session not ready after 10 s; appending anyway")
+            await injector.queue_frame(frame, FrameDirection.DOWNSTREAM)
+        else:
+            await task.queue_frames([frame])
+
     async def speak(text: str) -> None:
         """Say something the application decided (welcome line, a correction, the web app's 'speak'). Meta: the TTS
         service reads it. Vertex: there is no TTS service, so the Live model is asked to say it word for word."""
         if vertex:
-            await task.queue_frames([say_note(text[:1200])])
+            await send_to_model(say_note(text[:1200]))
         else:
             await task.queue_frames([TTSSpeakFrame(text=text[:1200])])
 
@@ -372,7 +402,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
         await apply_role(
             llm,
             role=mode,
-            system_instruction=build_system_prompt(session.lang, session.accent, settings.vertex_model_live, mode),
+            system_instruction=build_system_prompt(session.lang, session.accent, settings.vertex_model_live, mode, tools=True),
             tools=tools_for_role(mode),
             voice=gemini_voice_for(session.active_persona()),
             language=gemini_language_for(session.lang, session.accent),
@@ -389,8 +419,8 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                 "judgeModel": settings.vertex_model_judge,
                 "reasoningEffort": None,
                 "ttsVoice": gemini_voice_for(session.active_persona()),
-                "turnDetection": "pipecat-smart-turn-v3",
-                "vad": "silero",
+                "turnDetection": "gemini-live-server",
+                "vad": "gemini-live-server",
                 "knowledgeChunks": len(KNOWLEDGE.chunks),
                 "guardianKnowledgeChunks": len(KNOWLEDGE_GUARDIAN.chunks),
                 "memoryFacts": len(memory.get("facts", [])),
@@ -410,6 +440,10 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                 "memoryFacts": len(memory.get("facts", [])),
             }
         await rtvi_proc.set_bot_ready(about=about)
+        if vertex:
+            # Seed the Live session now with the (system-only) context: the service then accepts realtime input and
+            # appended turns at once. Without this the first typed question is folded into the connect-time seed.
+            await task.queue_frames([LLMRunFrame()])
         if memory.get("facts") or memory.get("summary"):
             await rtvi_proc.send_server_message({"type": "memory", **memory})
         await rtvi_proc.send_server_message({"type": "agent_role", "role": session.role, "name": AGENT_NAMES[session.role]})
@@ -467,16 +501,21 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                 text = str(data.get("text") or "").strip()
                 if text:
                     session.turn_source = "text"
+                    # Both providers: an appended user message that runs the model. On Vertex a raw text frame would be
+                    # realtime input waiting for a turn signal that never comes; the tracker records the turn from this frame.
                     if vertex:
-                        from pipecat.frames.frames import InputTextRawFrame
-
-                        # Typed text goes to the Live model as realtime input; the tracker records the turn.
-                        await task.queue_frames([InputTextRawFrame(text=text)])
+                        # The co-browsing agent gets the fresh screenshot with the question (an inline image in the Live
+                        # turn); the reviewer gets the matching policy pages as a note. See typed_text_messages.
+                        messages = typed_text_messages(session, text)
+                        logger.info(f"[vertex] typed question as {len(messages)} message(s); screenshot={'yes' if len(messages) > 1 and isinstance(messages[0].get('content'), list) else 'no'}")
+                        await send_to_model(LLMMessagesAppendFrame(messages=messages, run_llm=True))
                     else:
-                        await task.queue_frames([LLMMessagesAppendFrame(messages=[{"role": "user", "content": text}], run_llm=True)])
+                        await send_to_model(LLMMessagesAppendFrame(messages=[{"role": "user", "content": text}], run_llm=True))
             elif kind == "speak":
                 text = str(data.get("text") or "").strip()
-                if text:
+                if text and late_greeting(data, session):
+                    logger.info("[speak] greeting dropped: the customer already asked something in this session")
+                elif text:
                     await speak(text)
             elif kind == "set_voice":
                 if data.get("persona") in PERSONAS:
@@ -546,7 +585,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                         llm._settings.language = gemini_language_for(session.lang, session.accent)
                         llm._settings.system_instruction = new_system
                         llm._system_instruction_from_init = new_system
-                        await task.queue_frames([language_note(session.lang)])
+                        await send_to_model(language_note(session.lang))
             await rtvi_proc.send_server_response(msg, {"ok": True})
         except Exception as e:  # keep the session alive on bad client messages
             if debug_transcripts():

@@ -427,8 +427,9 @@ export class VoiceAgentClient {
    * Speak a client-originated line (welcome, field guidance) through the agent's
    * TTS, so the pipeline knows the bot is talking and barge-in applies to it too.
    */
-  speakLocal(text: string, lang: 'en' | 'hi' | 'mr') {
-    this.send('speak', { text, lang });
+  speakLocal(text: string, lang: 'en' | 'hi' | 'mr', opts: { greeting?: boolean } = {}) {
+    // greeting: a welcome line; the agent drops it when the customer has already asked something in this session.
+    this.send('speak', opts.greeting ? { text, lang, greeting: true } : { text, lang });
   }
 
   /** User pressed stop while the agent was talking. */

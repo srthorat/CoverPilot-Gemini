@@ -158,7 +158,7 @@ def test_vertex_apply_role_sets_prompt_tools_and_voice_and_reconnects():
     tools = guardian_tools()
     asyncio.run(apply_role(live, role="guardian", system_instruction="GUARDIAN PROMPT", tools=tools, voice="Charon", language="hi-IN"))
     assert live._system_instruction_from_init == "GUARDIAN PROMPT" and live._settings.system_instruction == "GUARDIAN PROMPT"
-    assert live._tools_from_init is tools and live._settings.voice == "Charon" and live._settings.language == "hi-IN"
+    assert list(live._tools_from_init.standard_tools) == list(tools) and live._settings.voice == "Charon" and live._settings.language == "hi-IN"
     assert calls == ["reconnect"]
 
 

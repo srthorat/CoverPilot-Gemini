@@ -46,6 +46,7 @@ support/tools/id-cards/results/
 
 # Local data, caches and build output
 voice-agent-py/data/
+omni_browse/data/
 .pytest_cache/
 .ruff_cache/
 *.tsbuildinfo

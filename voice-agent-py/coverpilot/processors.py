@@ -207,6 +207,7 @@ class ActionMarkerFilter(FrameProcessor):
         on_language_retry: Callable[[], Awaitable[None]] | None = None,
         strict_language: bool = True,
         append_text_to_context: bool = True,
+        gate: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -217,6 +218,7 @@ class ActionMarkerFilter(FrameProcessor):
         # Vertex: the Live service owns the conversation context, so the text it transcribes must not be appended
         # again by the assistant aggregator (pipecat marks its LLMTextFrames append_to_context=False).
         self._append_text_to_context = append_text_to_context
+        self._gate = gate  # Live path: the same role and step gate the tools go through, before the action is pushed
         self._on_language_retry = on_language_retry
         self._on_action = on_action
         self._on_turn_complete = on_turn_complete
@@ -332,6 +334,8 @@ class ActionMarkerFilter(FrameProcessor):
                     }
                 )
             )
+            if action and self._gate:
+                action = self._gate(action)
             has_screen_action = bool(action and (action.get("fieldActions") or action.get("fieldAction")))
             if action and (has_screen_action or not action.get("escalate")):
                 logger.info(f"[action] {safe_action(action)}")
