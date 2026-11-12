@@ -2,6 +2,7 @@
 
 import React from 'react';
 import type { KbChunk, CaseRecord } from '@/lib/voice-client';
+import { modelLabel, roleLabel, runtimeStrip } from '@/lib/model-labels';
 
 export interface SessionStats {
   interrupts: number;
@@ -278,7 +279,7 @@ export function PresenterPanel({ turns, memoryFacts, agentState, stats, usage, c
             {/* Agent response */}
             {latest.agentText && (
               <div className="bg-[#0f1a2e] border border-blue-900/50 rounded-lg p-2.5 mb-2">
-                <div className="text-[10px] text-blue-400 mb-1">🤖 {/spark-open/i.test(latest.agentModel || '') ? 'Muse Spark Open' : 'Muse Spark 1.3'}</div>
+                <div className="text-[10px] text-blue-400 mb-1">🤖 {modelLabel(latest.agentModel) || roleLabel('agent')}</div>
                 <div className="text-slate-200 text-[11px] leading-relaxed">{latest.agentText}</div>
               </div>
             )}
@@ -341,7 +342,7 @@ export function PresenterPanel({ turns, memoryFacts, agentState, stats, usage, c
             {latest.wonder && (
               <div className={`rounded-lg p-2.5 border ${WONDER_COLOR[latest.wonder.status] ?? 'bg-slate-800 border-slate-700'}`}>
                 <div className="flex items-center justify-between mb-0.5">
-                  <span className="text-[10px] font-bold">⚖ Muse Wonder 1.0</span>
+                  <span className="text-[10px] font-bold">⚖ {roleLabel('judge')}</span>
                   <div className="flex items-center gap-1.5">
                     <span className="text-[10px] font-bold">{WONDER_LABEL[latest.wonder.status] ?? latest.wonder.status}</span>
                     {latest.wonder.ms != null && (
@@ -414,7 +415,7 @@ export function PresenterPanel({ turns, memoryFacts, agentState, stats, usage, c
 
       {/* Footer */}
       <div className="px-3 py-2 bg-[#1a0f42] border-t border-purple-900/40 text-[9px] text-purple-400/60 text-center">
-        Spark 1.3 · Spark Open · Voice Transcribe · Wonder · SAM 3.1 · Image · Pipecat 1.14.0
+        {runtimeStrip()} · Pipecat 1.14.0
       </div>
     </div>
   );

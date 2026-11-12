@@ -54,3 +54,21 @@ Allow-list and action filter, Wonder's refuse-only semantics, revert, Confirm ca
 1. `MODEL_PROVIDER=meta`: every existing test passes; the live Meta demo is unaffected.
 2. `MODEL_PROVIDER=vertex` with credentials: the smoke scripts return a model id and latency per role; the identity-shield measurement script is rerun on the 14 cards and the thresholds table updated; the Guardian 7-of-7 planted-issue check passes on the judge model; the acceptance suite passes against a local stack on Vertex; first-audio latency and Hindi and Marathi reply quality are measured and written down.
 3. No credential or project id in any commit.
+
+## Web app status (12 Nov 2026)
+
+Done, on branch `coverpilot-gemini`, committed locally:
+
+- Provider boundary at `omni_browse/src/lib/provider/` (`types.ts` interface and errors, `meta.ts` the Meta Model API moved verbatim, `vertex.ts` the Vertex AI adapter on `@google/genai` 2.31.0 with `vertexai: true`, `index.ts` the `MODEL_PROVIDER` switch). `src/lib/meta.ts` is a re-export shim. The routes `ocr`, `locate-ids`, `sam`, `policy-card`, `audit`, `guardian` and `guardian-review.ts` call the boundary only; `MODEL_PROVIDER=meta` keeps the same requests, timeouts and error messages.
+- Labels: `src/lib/model-labels.ts` (`modelLabel(id)`, `roleLabel(role)`, `runtimeStrip()`) driven by telemetry ids and the build-time `NEXT_PUBLIC_MODEL_PROVIDER`; PresenterPanel and InsuranceApp no longer hard-code model names (comments excepted); the models table on the landing page has a Vertex variant.
+- `.env.example` documents `MODEL_PROVIDER`, `NEXT_PUBLIC_MODEL_PROVIDER`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION=global`, `VERTEX_MODEL_{LIVE,FLASH,JUDGE,IMAGE}`, `VERTEX_LIVE_VOICE`, `VERTEX_LIVE_LOCATION=us-central1`.
+- Tests: 114 web unit tests green (12 new: adapter with a mocked client, provider switch, labels); `tsc` clean; eslint clean on every created file.
+- `scripts/vertex-smoke.mjs` run for real (`MODEL_PROVIDER=vertex node --experimental-strip-types scripts/vertex-smoke.mjs`): jsonFromText gemini-3.8-flash 2.3 s; locateRegions (photo on the sample PAN) 3.5 s, one box at 0.99; reviewDocument gemini-3.6-flash 1.1 s; narrate gemini-3.6-flash 1.2 s; generateImage gemini-3.1-flash-image 7.7 s, 1.2 MB PNG.
+
+Differences from the Meta path to know about:
+
+- `locateRegions` on Vertex returns boxes only (no pixel masks): Gemini's masks are PNG probability maps that would need image decoding on the server; the browser's pixelation and the two-of-three agreement use boxes, so the shield works, but the dev-panel "pixel masks" overlay is empty on Vertex.
+- Confidence on Vertex is the model's self-estimate asked for in the prompt (SAM returned a measured confidence); the 0.4 filter is kept. The blur thresholds must be re-measured on the 14 cards with Gemini as the reader before own-file uploads are trusted on Vertex.
+- The `/api/audit` route's "did not return JSON" message no longer names Wonder; route error messages that named SAM or Muse Spark now say "the locator model" or "region location".
+- A `GOOGLE_APPLICATION_CREDENTIALS` exported in the shell shadows the one in `.env.local` (Next.js and the smoke script both let the shell win); the smoke script now prefers `.env.local` for `GOOGLE_*`/`VERTEX_*` and says when it overrides. The first smoke run failed with 403 for exactly this reason (another project's service account was exported in the shell).
+- Model ids in telemetry come from `modelVersion` on Vertex and `model` on Meta.

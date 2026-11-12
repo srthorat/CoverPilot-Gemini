@@ -65,7 +65,7 @@ export interface GuardianReview {
 }
 
 export interface GuardianResponse {
-  provider: 'spark' | 'spark-open';
+  provider: 'spark' | 'spark-open' | 'vertex';
   model: string;
   ms: number;
   usage?: { promptTokens: number | null; completionTokens: number | null };

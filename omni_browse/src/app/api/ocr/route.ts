@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { sparkJson, MetaApiError, ChatMessage } from '@/lib/meta';
+import { getProvider, ProviderError, type ChatMessage } from '@/lib/provider';
 import { cleanAddress, cleanDob, cleanGender, cleanName, cleanPayPeriod, cleanPincode, parseRupees, cleanCity, cityFromAddress } from '@/lib/ocr-clean';
 import { guard, LIMITS, readJsonLimited } from '@/lib/rate-limit';
 import { leakProbeMessages, partialLeaks } from '@/lib/leak-probe';
@@ -101,7 +101,8 @@ export async function POST(req: NextRequest) {
 
   const startedAt = Date.now();
   try {
-    const { data, model } = await sparkJson<OcrFields>(messages, { reasoningEffort: 'low', temperature: 0 });
+    const provider = getProvider();
+    const { data, model } = await provider.jsonFromText<OcrFields>(messages, { reasoningEffort: 'low', temperature: 0 });
     const monthly = parseRupees(data.monthlyGross);
     const stated = parseRupees(data.annualIncome);
     const fields = {
@@ -141,7 +142,7 @@ export async function POST(req: NextRequest) {
       // Files the customer uploaded themselves get a second, stricter look for partly readable numbers.
       if (body.leakProbe === true) {
         try {
-          const probe = await sparkJson<Record<string, unknown>>(leakProbeMessages(documentType as 'pan' | 'aadhaar' | 'salary-slip', imageDataUrl), { reasoningEffort: 'low', temperature: 0 });
+          const probe = await provider.jsonFromText<Record<string, unknown>>(leakProbeMessages(documentType as 'pan' | 'aadhaar' | 'salary-slip', imageDataUrl), { reasoningEffort: 'low', temperature: 0 });
           for (const leak of partialLeaks(documentType as 'pan' | 'aadhaar' | 'salary-slip', probe.data)) if (!redactionLeaks.includes(leak)) redactionLeaks.push(leak);
         } catch (e: any) {
           // No fallback: if the extra check cannot run, the scan is not trusted.
@@ -157,8 +158,8 @@ export async function POST(req: NextRequest) {
       telemetry: { model, totalMs: Date.now() - startedAt },
     });
   } catch (err: any) {
-    const message = err instanceof MetaApiError ? err.message : `OCR failed: ${err?.message || err}`;
+    const message = err instanceof ProviderError ? err.message : `OCR failed: ${err?.message || err}`;
     console.error('[ocr]', message);
-    return Response.json({ error: message }, { status: err instanceof MetaApiError ? 502 : 500 });
+    return Response.json({ error: message }, { status: err instanceof ProviderError ? 502 : 500 });
   }
 }

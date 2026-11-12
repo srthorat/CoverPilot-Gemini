@@ -1,7 +1,8 @@
 'use client';
 
 import { blurCopy } from '@/lib/kyc-blur';
-import { ALLOW_OWN_FILES } from '@/lib/flags';
+import { ALLOW_OWN_FILES, MODEL_PROVIDER_PUBLIC } from '@/lib/flags';
+import { modelLabel, roleLabel, runtimeStrip } from '@/lib/model-labels';
 import { decryptDraft, encryptDraft, generateResumeKey, normalizeResumeKey, storedAuth, storeAuth, VaultKeyError } from '@/lib/vault';
 import { extractPolicyPages, type PolicyPage } from '@/lib/pdf-text';
 import { GuardianView, type GuardianReviewState } from '@/components/GuardianView';
@@ -39,6 +40,14 @@ type KycRegion = {
 const SAMPLE_IDS = { aadhaar: '432187659012', pan: 'ABCPS1234K' } as const;
 
 // Multilingual Guidance Knowledge Base (English, Hindi, Marathi)
+// What each model does in the Vertex AI build (the Meta list is inline where it is rendered).
+const VERTEX_MODEL_CARDS = [
+  { name: 'Gemini 3.8 Live', tag: 'Vertex AI', does: 'Hears the customer, speaks the reply, handles interruptions, transcribes both sides and calls the typed form actions as tools, in English, Hindi or Marathi.', role: 'Both agents\' voice: the OmniCB co-browse agent and the Integrity Guardian, with different instructions and voices.' },
+  { name: 'Gemini 3.8 Flash', tag: 'Vertex AI', does: 'Reads redacted documents, finds the photo, signature, QR code and ID-number boxes on blurred copies, and extracts a policy or a letter into typed facts with page numbers.', role: 'Document reading after the private parts are hidden; the privacy shield\'s locator.' },
+  { name: 'Gemini 3.6 Flash', tag: 'Vertex AI, a different model from the agent', does: 'Reviews the whole masked policy document and checks each action the agent took: approve, amend, reject, or ask. Rejected actions are reverted.', role: 'The independent side: the Integrity Guardian review, the action judge, and the audit certificate narrative.' },
+  { name: 'Gemini 3.1 Flash Image', tag: 'Vertex AI', does: 'Generates the personalised policy summary card.', role: 'Policy card at the end of the application.' },
+];
+
 const GUIDANCE_CONTENT: Record<
   string,
   {
@@ -1274,13 +1283,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         break;
       case 'agent_ack':
         agentTextRef.current = `${ev.text} `;
-        upsertAgentMessage(`${devRef.current ? `[${agentShort()} • Muse Spark]` : agentShort()}: ${agentTextRef.current}`);
+        upsertAgentMessage(`${devRef.current ? `[${agentShort()} • ${roleLabel('agent')}]` : agentShort()}: ${agentTextRef.current}`);
         patchLastTurn((last) => ({ ackMs: ev.ms ?? null, marks: { ...last.marks, ack: Date.now() } }));
         break;
       case 'agent_text':
         if (!agentTextRef.current) markLastTurn('firstToken');
         agentTextRef.current += ev.delta;
-        upsertAgentMessage(`${devRef.current ? `[${agentShort()} • Muse Spark]` : agentShort()}: ${agentTextRef.current}`);
+        upsertAgentMessage(`${devRef.current ? `[${agentShort()} • ${roleLabel('agent')}]` : agentShort()}: ${agentTextRef.current}`);
         break;
       case 'action': {
         latestRef.current.applyAction(ev);
@@ -1308,7 +1317,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         if (ev.status !== 'pending') recordModel(ev.model, 'verifier', ev.ms ?? 0, ev.usage);
         if (ev.status === 'error') {
           // The change stands (nothing is rolled back without a reason) but it was not double-checked.
-          setChatMessages((prev) => [...prev, { sender: 'agent', text: `Could not double-check "${ev.actionTitle}" with Muse Wonder (${ev.reason || 'request failed'}). The change was not verified, so please check it yourself.`, time: stampNow() }]);
+          setChatMessages((prev) => [...prev, { sender: 'agent', text: `Could not double-check "${ev.actionTitle}" with ${roleLabel('judge')} (${ev.reason || 'request failed'}). The change was not verified, so please check it yourself.`, time: stampNow() }]);
         }
         if (ev.status !== 'pending') {
           patchLastTurn((last) => ({
@@ -1322,7 +1331,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         if (ev.status !== 'pending') {
           if (devRef.current) {
             const verb =
-              ev.status === 'approve' ? 'Muse Wonder approved' : ev.status === 'amend' ? 'Muse Wonder amended' : ev.status === 'reject' ? 'Muse Wonder rejected' : ev.status === 'ask' ? 'Muse Wonder asks for more' : 'Muse Wonder could not verify';
+              ev.status === 'approve' ? `${roleLabel('judge')} approved` : ev.status === 'amend' ? `${roleLabel('judge')} amended` : ev.status === 'reject' ? `${roleLabel('judge')} rejected` : ev.status === 'ask' ? `${roleLabel('judge')} asks for more` : `${roleLabel('judge')} could not verify`;
             setChatMessages((prev) => [
               ...prev,
               { sender: 'agent', text: `${verb} "${ev.actionTitle}"${ev.reason ? `: ${ev.reason}` : ''}${ev.ms ? `(${ev.ms} ms)` : ''}`, time: stampNow() },
@@ -1346,14 +1355,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           setChatMessages((prev) => [...prev, { sender: 'agent', text: `Your policy "${ev.name}" is loaded (${ev.pages} pages). Ask me about it and I will tell you which page the answer is on.`, time: stampNow() }]);
         break;
       case 'usage':
-        recordModel(ev.model || voiceTelemetryRef.current.sparkModel || 'Muse Spark', 'agent', undefined, ev);
+        recordModel(ev.model || voiceTelemetryRef.current.sparkModel || roleLabel('agent'), 'agent', undefined, ev);
         break;
       case 'agent_done':
-        recordModel(ev.telemetry?.llmModel || voiceTelemetryRef.current.sparkModel || 'Muse Spark', 'agent', ev.telemetry?.totalMs ?? 0);
+        recordModel(ev.telemetry?.llmModel || voiceTelemetryRef.current.sparkModel || roleLabel('agent'), 'agent', ev.telemetry?.totalMs ?? 0);
         if (ev.text)
           upsertAgentMessage(
             devRef.current
-              ? `[${agentShort()} • ${ev.telemetry?.llmModel || 'Muse Spark'}${ev.telemetry?.servedFrom?.startsWith('prediction') ? ' • pre-answered' : ''}]: ${ev.text}`
+              ? `[${agentShort()} • ${modelLabel(ev.telemetry?.llmModel) || roleLabel('agent')}${ev.telemetry?.servedFrom?.startsWith('prediction') ? ' • pre-answered' : ''}]: ${ev.text}`
               : `${agentShort()}: ${ev.text}`
           );
         setVoiceTelemetry((t) => ({
@@ -1382,7 +1391,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         if (ev.facts?.length) setMemoryFacts((prev) => Array.from(new Set([...prev, ...ev.facts])).slice(-25));
         if (ev.facts?.length) patchLastTurn((last) => ({ memoryAdded: [...(last.memoryAdded ?? []), ...ev.facts] }));
         if (devRef.current && ev.added > 0)
-          setChatMessages((prev) => [...prev, { sender: 'agent', text: `[Memory • Muse Spark] saved ${ev.added} new fact${ev.added === 1 ? '' : 's'}: ${ev.facts.join(' ')}`, time: stampNow() }]);
+          setChatMessages((prev) => [...prev, { sender: 'agent', text: `[Memory • ${roleLabel('agent')}] saved ${ev.added} new fact${ev.added === 1 ? '' : 's'}: ${ev.facts.join(' ')}`, time: stampNow() }]);
         break;
       case 'case_created':
         setCases((prev) => [...prev, ev.case].slice(-5));
@@ -1397,7 +1406,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         break;
       case 'interrupt':
         setSessionStats((s) => ({ ...s, interrupts: s.interrupts + 1 }));
-        if (agentTextRef.current) upsertAgentMessage(`${devRef.current ? `[${agentShort()} • Muse Spark]` : agentShort()}: ${agentTextRef.current} (interrupted)`);
+        if (agentTextRef.current) upsertAgentMessage(`${devRef.current ? `[${agentShort()} • ${roleLabel('agent')}]` : agentShort()}: ${agentTextRef.current} (interrupted)`);
         break;
       case 'error':
         setVoiceTelemetry((t) => ({ ...t, lastError: ev.message }));
@@ -2047,7 +2056,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   // Income proof: Muse Spark reads the sample salary slip; account identifiers are masked server-side.
   const handleSalarySlipOcr = async (uploadUrl?: string) => {
     playChime();
-    setChatMessages((prev) => [...prev, { sender: 'agent', text: devRef.current ? 'Reading the sample salary slip with Meta Muse Spark for income proof…' : 'Reading your salary slip for income proof…', time: stampNow() }]);
+    setChatMessages((prev) => [...prev, { sender: 'agent', text: devRef.current ? `Reading the sample salary slip with ${roleLabel('agent')} for income proof…` : 'Reading your salary slip for income proof…', time: stampNow() }]);
     try {
       const slipUrl = uploadUrl || '/samples/sample-salary-slip.png';
       setKycPanelOpen(true);
@@ -2057,8 +2066,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       const slipCheck = assessShield('salary-slip', located.regions, slipImg.naturalWidth, slipImg.naturalHeight);
       if (!slipCheck.ok) throw new ShieldRefusal(slipCheck.message);
       const slipRedacted = pixelateRegions(slipImg, located.regions);
-      setKycRedaction((prev) => prev && { ...prev, regions: located.regions, redactedDataUrl: slipRedacted, locateMs: located.ms, status: 'Pixelated in your browser. Sending redacted image to Muse Spark…' });
-      setChatMessages((prev) => [...prev, { sender: 'agent', text: devRef.current ? `Muse Spark located ${located.regions.length} identifiers on a blurred copy (${located.ms} ms): ${located.regions.map((r) => r.concept).join(', ')}.` : `Hidden in your browser before the reader model: ${located.regions.map((r) => r.concept).join(', ')}.`, time: stampNow() }]);
+      setKycRedaction((prev) => prev && { ...prev, regions: located.regions, redactedDataUrl: slipRedacted, locateMs: located.ms, status: `Pixelated in your browser. Sending redacted image to ${roleLabel('agent')}…` });
+      setChatMessages((prev) => [...prev, { sender: 'agent', text: devRef.current ? `${roleLabel('agent')} located ${located.regions.length} identifiers on a blurred copy (${located.ms} ms): ${located.regions.map((r) => r.concept).join(', ')}.` : `Hidden in your browser before the reader model: ${located.regions.map((r) => r.concept).join(', ')}.`, time: stampNow() }]);
       const t0 = performance.now();
       const res = await fetch('/api/ocr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ documentType: 'salary-slip', imageDataUrl: slipRedacted, leakProbe: Boolean(uploadUrl) }) });
       const data = await res.json();
@@ -2077,7 +2086,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         ...prev,
         {
           sender: 'agent',
-          text: `${devRef.current ? `Muse Spark read the salary slip (${ms} ms)` : 'Read your salary slip'}: ${[f.employerName && `Employer: ${f.employerName}`, f.monthlyGross && `Gross: ₹${Number(f.monthlyGross).toLocaleString('en-IN')}/mo`, f.annualIncome && `Annual: ₹${Number(f.annualIncome).toLocaleString('en-IN')}`, f.bankAccountMasked && `A/c ${f.bankAccountMasked}`].filter(Boolean).join(' • ')}. Filling annual income.`,
+          text: `${devRef.current ? `${roleLabel('agent')} read the salary slip (${ms} ms)` : 'Read your salary slip'}: ${[f.employerName && `Employer: ${f.employerName}`, f.monthlyGross && `Gross: ₹${Number(f.monthlyGross).toLocaleString('en-IN')}/mo`, f.annualIncome && `Annual: ₹${Number(f.annualIncome).toLocaleString('en-IN')}`, f.bankAccountMasked && `A/c ${f.bankAccountMasked}`].filter(Boolean).join(' • ')}. Filling annual income.`,
           time: stampNow(),
         },
       ]);
@@ -2116,7 +2125,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     });
     setChatMessages((prev) => [
       ...prev,
-      { sender: 'agent', text: devRef.current ? `Sending only blurred copies of the ${uploadUrl ? 'uploaded' : 'sample'} ${label} card to Meta SAM 3.1 to locate the photo, signature and QR code…` : `Locating the private parts of your ${label} card so they can be hidden before anything reads it…`, time: stampNow() },
+      { sender: 'agent', text: devRef.current ? `Sending only blurred copies of the ${uploadUrl ? 'uploaded' : 'sample'} ${label} card to ${roleLabel('vision')} to locate the photo, signature and QR code…` : `Locating the private parts of your ${label} card so they can be hidden before anything reads it…`, time: stampNow() },
     ]);
     try {
       // Only blurred copies leave the browser: SAM sees layout (photo, signature, QR code), never text.
@@ -2130,7 +2139,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           shownUrl = cropped.url;
         }
       }
-      setKycRedaction((prev) => prev && { ...prev, imageUrl: shownUrl, width: img.naturalWidth, height: img.naturalHeight, status: 'SAM 3.1 locating the photo, signature and QR code on a blurred copy…' });
+      setKycRedaction((prev) => prev && { ...prev, imageUrl: shownUrl, width: img.naturalWidth, height: img.naturalHeight, status: `${roleLabel('vision')} locating the photo, signature and QR code on a blurred copy…` });
       const samRes = await fetch('/api/sam', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2177,7 +2186,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         {
           sender: 'agent',
           text: devRef.current
-            ? `SAM 3.1 found ${regions.length} region${regions.length === 1 ? '' : 's'}: ${found || 'none'}${samMs !== null ? ` in ${samMs} ms` : ''}. Pixelated in the browser before OCR.`
+            ? `${roleLabel('vision')} found ${regions.length} region${regions.length === 1 ? '' : 's'}: ${found || 'none'}${samMs !== null ? ` in ${samMs} ms` : ''}. Pixelated in the browser before OCR.`
             : `Hidden in your browser before the reader model: ${regions.map((r) => r.concept).join(', ') || 'nothing found'}.`,
           time: stampNow(),
         },
@@ -2221,7 +2230,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         {
           sender: 'agent',
           text: devRef.current
-            ? `Muse Spark OCR on the redacted image (${data.telemetry?.model}, ${data.telemetry?.totalMs} ms): ${summary}. Populating the form.`
+            ? `${roleLabel('agent')} OCR on the redacted image (${modelLabel(data.telemetry?.model) || data.telemetry?.model}, ${data.telemetry?.totalMs} ms): ${summary}. Populating the form.`
             : `Read your ${label} card: ${summary}. Filling the form.`,
           time: stampNow(),
         },
@@ -2229,7 +2238,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       const voice =
         selectedLanguage === 'hi'
           ? `आपके ${type === 'pan' ? 'पैन' : 'आधार'} कार्ड की निजी जानकारी आपके डिवाइस पर छिपा दी गई और म्यूज़ स्पार्क ने बाकी विवरण पढ़ लिया है। मैं फॉर्म भर रहा हूँ।`
-          : `The private regions of your ${label} card were hidden in your browser before Muse Spark read the rest${f.fullName ? ` for ${f.fullName}` : ''}. Populating the form now.${uploadUrl ? ` Please type your ${label} number in Identity records, it was hidden before reading.` : ''}`;
+          : `The private regions of your ${label} card were hidden in your browser before ${roleLabel('agent')} read the rest${f.fullName ? ` for ${f.fullName}` : ''}. Populating the form now.${uploadUrl ? ` Please type your ${label} number in Identity records, it was hidden before reading.` : ''}`;
       speakText(voice, selectedLanguage);
       const gender = f.gender ? (/^m/i.test(f.gender) ? 'Male' : /^f/i.test(f.gender) ? 'Female' : '') : '';
       glideAgentCursorToElement(type === 'pan' ? 'field-full-name' : 'field-city', `Populate ${label} OCR fields`, () => {
@@ -2260,7 +2269,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       product: 'NexaSure Flexi Shield (Pure Term Insurance)',
       irdaUin: 'Not applicable (demo product, not a registered plan)',
       generatedAt: timestamp,
-      coBrowsingEngine: 'OmniCB voice agent (Meta Muse Voice Transcribe 1.0 + Muse Spark 1.3 + SAM 3.1 + Muse Wonder 1.0)',
+      coBrowsingEngine: `OmniCB voice agent (${runtimeStrip()})`,
       applicant: {
         legalName: profile.fullName || 'Rahul Shankar Sharma',
         dateOfBirth: profile.dob || '14/08/1992',
@@ -2308,7 +2317,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     setShowAuditCertModal(true);
 
     // Independent auditor's narrative from Meta Muse Wonder (5–10 s; this is a download, not the voice path)
-    setChatMessages((prev) => [...prev, { sender: 'agent', text: devRef.current ? 'Muse Wonder is writing the independent audit narrative for your certificate…' : 'Preparing the independent audit summary for your certificate…', time: stampNow() }]);
+    setChatMessages((prev) => [...prev, { sender: 'agent', text: devRef.current ? `${roleLabel('judge')} is writing the independent audit narrative for your certificate…` : 'Preparing the independent audit summary for your certificate…', time: stampNow() }]);
     let finalPayload: Record<string, unknown> = certPayload;
     try {
       const res = await fetch('/api/audit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ certificate: certPayload }) });
@@ -2316,7 +2325,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       if (!res.ok || !data.narrative) throw new Error(data.error || `HTTP ${res.status}`);
       finalPayload = { ...certPayload, auditorNarrative: { model: data.telemetry?.model, generatedInMs: data.telemetry?.totalMs, ...data.narrative } };
       setAuditCertData(finalPayload);
-      setChatMessages((prev) => [...prev, { sender: 'agent', text: devRef.current ? `Muse Wonder audit narrative added (${data.telemetry?.totalMs} ms): ${data.narrative.summary}` : `Independent audit summary: ${data.narrative.summary}`, time: stampNow() }]);
+      setChatMessages((prev) => [...prev, { sender: 'agent', text: devRef.current ? `${roleLabel('judge')} audit narrative added (${data.telemetry?.totalMs} ms): ${data.narrative.summary}` : `Independent audit summary: ${data.narrative.summary}`, time: stampNow() }]);
     } catch (e: any) {
       setChatMessages((prev) => [...prev, { sender: 'agent', text: `Audit narrative failed (Meta API, no fallback): ${e?.message || e}. Downloading the certificate without it.`, time: stampNow() }]);
     }
@@ -3264,7 +3273,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             </div>
             <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-4 text-center text-xs text-slate-500">
               <div className="font-semibold text-slate-700">Shared Meta-powered agent runtime</div>
-              Muse Spark · Muse Spark Open · Muse Voice Transcribe · Muse Wonder · SAM 3.1 · Muse Image
+              {runtimeStrip()}
               <div className="mt-1 text-slate-600">Review → Resolve → Regenerate → Review again</div>
             </div>
           </div>
@@ -3970,7 +3979,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     <span className="font-bold"> Privacy shield • {kycRedaction.type.replace('-', ' ').toUpperCase()}</span>
                     <span className={kycRedaction.status.startsWith('Warning') || kycRedaction.status.startsWith('Failed') ? 'text-red-600 font-semibold' : 'text-slate-500'}>
                       {kycRedaction.status}
-                      {showDevPanel && kycRedaction.samMs !== null ? ` • SAM 3.1 ${kycRedaction.samMs} ms${kycRedaction.samCached ? '(cached)' : ''}` : ''}
+                      {showDevPanel && kycRedaction.samMs !== null ? ` • ${roleLabel('vision')} ${kycRedaction.samMs} ms${kycRedaction.samCached ? '(cached)' : ''}` : ''}
                       {showDevPanel && kycRedaction.locateMs !== null ? ` • Spark locate ${kycRedaction.locateMs} ms` : ''}
                       {showDevPanel && kycRedaction.ocrMs !== null ? ` • Spark OCR ${kycRedaction.ocrMs} ms` : ''}
                       {kycRedaction.status === 'Done' ? ' ✓' : ''} {kycPanelOpen ? '▾' : '▸'}</span>
@@ -3978,7 +3987,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   {kycPanelOpen && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
-                      <div className="text-[11px] text-slate-400 mb-1">{showDevPanel ? '1. SAM 3.1 boxes + pixel masks (one request per concept)' : '1. Private regions found on your card'}</div>
+                      <div className="text-[11px] text-slate-400 mb-1">{showDevPanel ? `1. ${roleLabel('vision')} boxes + pixel masks (one request per concept)` : '1. Private regions found on your card'}</div>
                       <svg viewBox={`0 0 ${kycRedaction.width} ${kycRedaction.height}`} className="w-full rounded-lg border border-slate-200 bg-white">
                         <image href={kycRedaction.imageUrl} width={kycRedaction.width} height={kycRedaction.height} />
                         {kycRedaction.regions.map((r, i) => (
@@ -4004,7 +4013,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       </svg>
                     </div>
                     <div>
-                      <div className="text-[11px] text-slate-400 mb-1">{showDevPanel ? '2. What Muse Spark receives (pixelated in your browser)' : '2. What the agent reads (hidden parts pixelated in your browser)'}</div>
+                      <div className="text-[11px] text-slate-400 mb-1">{showDevPanel ? `2. What ${roleLabel('agent')} receives (pixelated in your browser)` : '2. What the agent reads (hidden parts pixelated in your browser)'}</div>
                       {kycRedaction.redactedDataUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={kycRedaction.redactedDataUrl} alt="Redacted document sent to OCR"className="w-full rounded-lg border border-slate-200" />
@@ -4611,7 +4620,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <div className="flex items-center justify-between pb-2 border-b border-purple-100">
                     <div>
                       <h3 className="text-xs font-bold uppercase tracking-wider text-[#582be8] flex items-center gap-1.5">
-                        <span>Meta Muse Wonder • Rider Payout Options</span>
+                        <span>{roleLabel('judge')} • Rider Payout Options</span>
                         <span className="text-[11px] px-2 py-0.5 rounded-lg bg-purple-100 text-purple-800 tabular-nums">
                           Actuarial Dynamic Tiers</span>
                       </h3>
@@ -4807,7 +4816,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     <span className="text-xl"></span>
                     <div>
                       <h4 className="text-xs font-bold uppercase tracking-wider text-[#582be8]">
-                        Meta Muse Wonder 1.0 • Suggested split (not a rule)
+                        {roleLabel('judge')} • Suggested split (not a rule)
                       </h4>
                       <p className="text-xs text-slate-700 font-medium">
                         One common split for a family with a minor child is <strong>70% to Spouse</strong> and <strong>30% to Minor Child</strong> with an adult appointee. It is a suggestion, not an IRDAI rule, and you can choose any split totalling 100%.
@@ -5387,9 +5396,9 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   {policyCard.status === 'ready' && policyCard.dataUrl ? (
                     <div className="w-full max-w-md flex flex-col items-center gap-2">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={policyCard.dataUrl} alt="Policy summary card generated by Meta Muse Image"className="w-full rounded-xl border border-emerald-200 shadow-sm" />
+                      <img src={policyCard.dataUrl} alt={`Policy summary card generated by ${roleLabel('image')}`}className="w-full rounded-xl border border-emerald-200 shadow-sm" />
                       <span className="text-[11px] tabular-nums text-emerald-700">
-                        Policy card rendered by Meta Muse Image 1.0 in {policyCard.ms} ms (pre-generated on the last step)</span>
+                        Policy card rendered by {roleLabel('image')} in {policyCard.ms} ms (pre-generated on the last step)</span>
                       <a
                         href={policyCard.dataUrl}
                         download={`${proposalId || 'policy'}-card`}
@@ -5400,7 +5409,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     </div>
                   ) : policyCard.status === 'generating' ? (
                     <div className="w-full max-w-md aspect-square rounded-xl border border-emerald-200 bg-white/60 animate-pulse flex items-center justify-center text-xs text-emerald-800">
-                      Meta Muse Image is rendering your policy card…
+                      {roleLabel('image')} is rendering your policy card…
                     </div>
                   ) : policyCard.status === 'error' ? (
                     <p className="text-[11px] text-red-700">Policy card failed (Meta API, no fallback): {policyCard.error}</p>
@@ -5972,7 +5981,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     : isListeningVoice
                     ? 'Listening hands-free (click to stop)'
                     : voiceThinking
-                    ? 'Meta Muse Spark Reasoning...'
+                    ? `${roleLabel('agent')} reasoning…`
                     : isSpeaking
                     ? 'Agent Speaking… (click to interrupt)'
                     : 'Start Live Voice (Meta ASR)'}</span>
@@ -5986,7 +5995,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-700 flex flex-col gap-1">
                   {memoryFacts.length > 0 && (
                     <div>
-                      <span className="font-bold">Customer memory</span> <span className="text-slate-400">({memoryFacts.length} facts, SQLite, extracted by Muse Spark)</span>
+                      <span className="font-bold">Customer memory</span> <span className="text-slate-400">({memoryFacts.length} facts, SQLite, extracted by {roleLabel('agent')})</span>
                       <ul className="list-disc pl-4">
                         {memoryFacts.slice(-3).map((f, i) => (
                           <li key={i} className="truncate">{f}</li>
@@ -5996,7 +6005,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   )}
                   {prefetchInfo && (
                     <div>
-                      <span className="font-bold"> Pre-answered by Muse Spark</span> <span className="text-slate-400">({prefetchInfo.ms} ms, step {prefetchInfo.step ?? '?'})</span>
+                      <span className="font-bold"> Pre-answered by {roleLabel('agent')}</span> <span className="text-slate-400">({prefetchInfo.ms} ms, step {prefetchInfo.step ?? '?'})</span>
                       <ul className="list-disc pl-4">
                         {prefetchInfo.questions.map((q, i) => (
                           <li key={i} className="truncate">{q}</li>
@@ -6006,7 +6015,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   )}
                   {verifications.slice(-2).map((v) => (
                     <div key={v.id} className="truncate">
-                      <span className="font-bold"> Muse Wonder</span> {v.status === 'pending' ? 'verifying…' : v.status} · {v.actionTitle}
+                      <span className="font-bold"> {roleLabel('judge')}</span> {v.status === 'pending' ? 'verifying…' : v.status} · {v.actionTitle}
                       {v.reason ? ` — ${v.reason}` : ''}
                     </div>
                   ))}
@@ -6193,13 +6202,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 text-slate-800 font-bold border-b border-slate-200">
                       <tr>
-                        <th className="p-3">Meta Model / Technology</th>
+                        <th className="p-3">Model / Technology</th>
                         <th className="p-3">What it does here</th>
                         <th className="p-3">Where it is used</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {[
+                      {(MODEL_PROVIDER_PUBLIC === 'vertex' ? VERTEX_MODEL_CARDS : [
                         { name: 'Muse Spark 1.3', tag: 'Meta Model API', does: 'Reads the form state, a screenshot of the form and the passages found for the question, answers in English, Hindi or Marathi and returns one allowed action.', role: 'Replies for the OmniCB co-browse agent; reads documents after the private parts are hidden; finds ID numbers on blurred copies; writes underwriter case notes.' },
                         { name: 'Muse Spark Open', tag: 'Open weights, served on Modal', does: 'Reads a whole masked policy document in one call and returns its sections, coverage, exclusions, the facts it states and questions to put to the insurer.', role: 'Everything the Integrity Guardian does: the document review and its spoken answers. The co-browse agent does not use it, and if it is unavailable the Guardian shows an error.' },
                         { name: 'Muse Wonder', tag: 'Meta Model API', does: 'Checks each action the agent took against what the customer said: approve, amend, reject, or ask for one more detail. Rejected actions are reverted.', role: 'Action verifier, and the narrative in the audit certificate.' },
@@ -6208,7 +6217,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         { name: 'Muse Image', tag: 'Meta Model API', does: 'Generates the personalised policy summary card.', role: 'Policy card at the end of the application.' },
                         { name: 'Google Cloud Text-to-Speech', tag: 'Not a Meta model', does: 'Speaks the agents\' replies. Meta has no text-to-speech model, so this is the one outside voice service.', role: 'Voice out. The two agents use different voices.' },
                         { name: 'Muse Glimmer and Muse Code', tag: 'Not used', does: 'Muse Glimmer (open weights for local agents) is not part of this product. Muse Code is a coding tool and is not part of the product either.', role: 'None.' },
-                      ].map((r) => (
+                      ]).map((r) => (
                         <tr key={r.name} className="hover:bg-slate-50/50 align-top">
                           <td className="p-3 font-bold text-[#582be8]">
                             <span>{r.name}</span>
@@ -6233,19 +6242,19 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-center text-[11px]">
                     <div className="p-2.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-900">
                       <div className="text-emerald-700 font-bold mb-1">1. Voice in</div>
-                      <span>Microphone audio goes over WebRTC to the agent; Muse Voice Transcribe turns it into text.</span>
+                      <span>Microphone audio goes over WebRTC to the agent; {roleLabel('asr')} turns it into text.</span>
                     </div>
                     <div className="p-2.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-900">
                       <div className="text-amber-700 font-bold mb-1">2. Reason</div>
-                      <span>Muse Spark gets the form state, a screenshot and a few retrieved passages, and replies with one allowed action.</span>
+                      <span>{roleLabel('agent')} gets the form state, a screenshot and a few retrieved passages, and replies with one allowed action.</span>
                     </div>
                     <div className="p-2.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-900">
                       <div className="text-purple-700 font-bold mb-1">3. Check</div>
-                      <span>The step gate and Muse Wonder check the action; material answers wait for your Confirm.</span>
+                      <span>The step gate and {roleLabel('judge')} check the action; material answers wait for your Confirm.</span>
                     </div>
                     <div className="p-2.5 rounded-xl bg-[#582be8]/30 border border-purple-500">
                       <div className="text-white font-bold mb-1">4. Act and speak</div>
-                      <span>The form is updated with a visible second cursor and the reply is spoken by Google text-to-speech.</span>
+                      <span>The form is updated with a visible second cursor and the reply is spoken by {roleLabel('tts')}.</span>
                     </div>
                   </div>
                   <ul className="list-disc pl-4 space-y-1 text-slate-300 text-[11px] font-sans pt-1">
@@ -6364,7 +6373,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <div>
                 <h3 className="text-sm font-bold text-slate-900">What the agent sees</h3>
                 <p className="text-[11px] text-slate-500">
-                  Reduced-size frame sent to Muse Spark{agentView.step ? ` on step ${agentView.step}` : ''} · {agentFrameLabel}
+                  Reduced-size frame sent to {roleLabel('agent')}{agentView.step ? ` on step ${agentView.step}` : ''} · {agentFrameLabel}
                 </p>
               </div>
               <button

@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { guard, LIMITS, readJsonLimited } from '@/lib/rate-limit';
 import { agreed, type Box } from '@/lib/box-agreement';
-import { sparkJson, MetaApiError, ChatMessage } from '@/lib/meta';
+import { getProvider, ProviderError, type ChatMessage } from '@/lib/provider';
 
 /**
  * Locates printed identifiers (PAN number, UAN, bank account number) with Meta Muse Spark.
@@ -92,17 +92,18 @@ export async function POST(req: NextRequest) {
 
   const startedAt = Date.now();
   try {
+    const provider = getProvider();
     // One extra round if the answers disagreed: a region is still only accepted when two answers agree.
     let model = '';
     let answerCount = 0;
     let regions: { concept: string; box: Box }[] = [];
     let unconfirmed: string | null = null;
     for (let round = 0; round < 2; round++) {
-      const settled = await Promise.allSettled(variants.map((v) => sparkJson<Record<string, unknown>>(ask(v), { reasoningEffort: 'low', temperature: 0 })));
+      const settled = await Promise.allSettled(variants.map((v) => provider.jsonFromText<Record<string, unknown>>(ask(v), { reasoningEffort: 'low', temperature: 0 })));
       const answers = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
       if (answers.length < 2) {
         const failure = settled.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
-        throw failure?.reason ?? new Error('Muse Spark returned fewer than two answers');
+        throw failure?.reason ?? new Error('The locator model returned fewer than two answers');
       }
       model = answers[0].model;
       answerCount = answers.length;
@@ -122,8 +123,8 @@ export async function POST(req: NextRequest) {
     if (unconfirmed) throw new Error(`Could not confirm where the ${unconfirmed} is (the answers disagreed); nothing was sent`);
     return Response.json({ regions, telemetry: { model, totalMs: Date.now() - startedAt, answers: answerCount } });
   } catch (err: any) {
-    const message = err instanceof MetaApiError ? err.message : `Locating IDs failed: ${err?.message || err}`;
+    const message = err instanceof ProviderError ? err.message : `Locating IDs failed: ${err?.message || err}`;
     console.error('[locate-ids]', message);
-    return Response.json({ error: message }, { status: err instanceof MetaApiError ? 502 : 500 });
+    return Response.json({ error: message }, { status: err instanceof ProviderError ? 502 : 500 });
   }
 }

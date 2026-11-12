@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { guard, LIMITS, readJsonLimited } from '@/lib/rate-limit';
-import { MetaApiError } from '@/lib/meta';
+import { ProviderError } from '@/lib/provider';
 import { GuardianConfigError, GuardianInputError, GuardianModelOutputError, failureKind, parseInput, reviewDocument } from '@/lib/guardian-review';
 
 /**
@@ -21,8 +21,8 @@ export async function POST(req: NextRequest) {
   } catch (err: any) {
     if (err instanceof GuardianInputError) return Response.json({ error: err.message }, { status: 400 });
     if (err instanceof GuardianConfigError) return Response.json({ error: err.message }, { status: 503 });
-    const message = err instanceof MetaApiError || err instanceof GuardianModelOutputError ? err.message : failureKind(err) === 'timeout' ? 'The review model did not answer in time' : `Guardian review failed (${failureKind(err)})`;
+    const message = err instanceof ProviderError || err instanceof GuardianModelOutputError ? err.message : failureKind(err) === 'timeout' ? 'The review model did not answer in time' : `Guardian review failed (${failureKind(err)})`;
     console.error('[guardian] review failed after retry:', failureKind(err));
-    return Response.json({ error: message }, { status: err instanceof MetaApiError || err instanceof GuardianModelOutputError || failureKind(err) === 'timeout' ? 502 : 500 });
+    return Response.json({ error: message }, { status: err instanceof ProviderError || err instanceof GuardianModelOutputError || failureKind(err) === 'timeout' ? 502 : 500 });
   }
 }

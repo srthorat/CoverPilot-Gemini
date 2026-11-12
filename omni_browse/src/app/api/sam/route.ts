@@ -1,22 +1,21 @@
 import { NextRequest } from 'next/server';
 import { guard, LIMITS, readJsonLimited } from '@/lib/rate-limit';
-import { parseImageStream, recordsOfKind, decodeMaskToSVGPath } from '@meta-sam/parser';
-import { metaEnv, MetaApiError } from '@/lib/meta';
+import { getProvider, ProviderError, type LocateResult } from '@/lib/provider';
 
 /**
- * Locates the photo, signature and QR code on an ID card with Meta SAM 3.1 (Model API,
- * POST /v1/responses).
+ * Locates the photo, signature and QR code on an ID card with the provider's vision model (Meta SAM 3.1 on the
+ * Meta Model API; Gemini's bounding boxes on Vertex AI).
  *
- * SAM never receives the document itself. The browser blurs it until printed text is unreadable
+ * The model never receives the document itself. The browser blurs it until printed text is unreadable
  * (a few tens of pixels wide, measured: the Aadhaar number is partly readable at 63 px and 72 px, not at 54 px)
- * and sends only those copies. Photos, signatures and QR codes survive that blur, so SAM can
+ * and sends only those copies. Photos, signatures and QR codes survive that blur, so the model can
  * still find them; its boxes are in pixels of the image it was sent, which the browser draws on
  * the sharp image. Each concept is asked on every copy and the boxes are merged; a concept that
  * is not found on any copy fails the request, so nothing is read from an unprotected card.
  * The ID numbers are located separately (/api/locate-ids).
  */
 
-// What SAM must find on each document. The PAN and Aadhaar numbers are not SAM's job: it does not
+// What the vision model must find on each document. The PAN and Aadhaar numbers are not its job: it does not
 // see small printed IDs, and on a blurred copy it cannot see the digits at all.
 const CONCEPTS: Record<string, string[]> = {
   aadhaar: ['QR code', 'photo'],
@@ -26,94 +25,12 @@ const CONCEPTS: Record<string, string[]> = {
   'card-bounds': ['flat rectangular card'], // measured: "ID card" and "card" find nothing on a blurred copy; this finds the card at 60, 80 and 100 px
 };
 
-const MIN_CONFIDENCE = 0.4;
-const SAM_MODEL = process.env.META_MODEL_SAM3 || 'sam-3.1';
-
 export interface SamRegion {
   concept: string;
   box: { left: number; top: number; right: number; bottom: number };
   confidence: number | null;
   masks: Array<{ path: string; left: number; top: number }>;
   members: number;
-}
-
-async function* sseEvents(res: Response): AsyncGenerator<{ type: string } & Record<string, unknown>> {
-  const reader = res.body!.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let sep: number;
-    while ((sep = buffer.indexOf('\n\n')) >= 0) {
-      const frame = buffer.slice(0, sep);
-      buffer = buffer.slice(sep + 2);
-      const line = frame.split('\n').find((l) => l.startsWith('data:'));
-      if (!line) continue;
-      const payload = line.slice(5).trim();
-      if (payload === '[DONE]') return;
-      try {
-        yield JSON.parse(payload);
-      } catch {
-        /* skip malformed frame */
-      }
-    }
-  }
-}
-
-async function segmentConcept(dataUrl: string, concept: string) {
-  const env = metaEnv();
-  const t0 = Date.now();
-  const res = await fetch(`${env.baseUrl}/responses`, {
-    method: 'POST',
-    signal: AbortSignal.timeout(env.timeoutMs),
-    headers: { Authorization: `Bearer ${env.apiKey}`, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify({
-      model: SAM_MODEL,
-      stream: true,
-      metadata: { mask_encoding: 'one_bit', include_confidence: 'true' },
-      input: [
-        {
-          type: 'message',
-          role: 'user',
-          content: [
-            { type: 'input_text', text: concept },
-            { type: 'input_image', image_url: dataUrl },
-          ],
-        },
-      ],
-    }),
-  });
-  if (!res.ok || !res.body) throw new MetaApiError(res.status, await res.text());
-
-  const result = await parseImageStream(sseEvents(res)).finalResult;
-  const boxes = recordsOfKind(result.records, 'box');
-  const masks = recordsOfKind(result.records, 'mask');
-  const maskById = new Map<string, (typeof masks)[number]>();
-  for (const m of masks) maskById.set(m.objectId, m);
-
-  const lowest = boxes.length ? Math.max(...boxes.map((b) => b.confidence ?? 1)) : null;
-  const items = boxes
-    .filter((b) => (b.confidence ?? 1) >= MIN_CONFIDENCE)
-    .map((b) => {
-      const m = maskById.get(b.objectId);
-      let mask: { path: string; left: number; top: number } | null = null;
-      if (m) {
-        try {
-          const p = decodeMaskToSVGPath(m.mask);
-          if (p) mask = { path: p, left: m.bounds.left, top: m.bounds.top };
-        } catch {
-          /* unreadable mask payload: box still works */
-        }
-      }
-      return {
-        box: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
-        confidence: b.confidence ?? null,
-        mask,
-      };
-    });
-  return { concept, items, ms: Date.now() - t0, found: boxes.length, best: lowest };
 }
 
 function iou(a: SamRegion['box'], b: SamRegion['box']): number {
@@ -125,7 +42,7 @@ function iou(a: SamRegion['box'], b: SamRegion['box']): number {
 }
 
 /** Merge the boxes several blurred copies found for one concept: overlapping boxes become their union. */
-function mergeBoxes(concept: string, items: Awaited<ReturnType<typeof segmentConcept>>['items']): SamRegion[] {
+function mergeBoxes(concept: string, items: LocateResult['items']): SamRegion[] {
   const groups: Array<typeof items> = [];
   for (const it of items) {
     const g = groups.find((grp) => grp.some((o) => iou(o.box, it.box) >= 0.3));
@@ -165,6 +82,9 @@ export async function POST(req: NextRequest) {
   }
   const t0 = Date.now();
   try {
+    const provider = getProvider();
+    const SAM_MODEL = provider.models.vision;
+    const segmentConcept = (v: string, c: string) => provider.locateRegions(v, c);
     let results = await Promise.all(concepts.flatMap((c) => variants.map((v) => segmentConcept(v, c))));
     // A concept missing on every copy is retried once (the model can come back empty), then fails.
     const missing = () => concepts.filter((c) => !results.some((r) => r.concept === c && r.items.length > 0));
@@ -181,8 +101,8 @@ export async function POST(req: NextRequest) {
     const regions = concepts.flatMap((c) => mergeBoxes(c, results.filter((r) => r.concept === c).flatMap((r) => r.items)));
     return Response.json({ model: SAM_MODEL, regions, telemetry: { model: SAM_MODEL, totalMs: Date.now() - t0, copies: variants.length } });
   } catch (err: any) {
-    const message = err instanceof MetaApiError ? err.message : `SAM request failed: ${err?.message || err}`;
+    const message = err instanceof ProviderError ? err.message : `Region location failed: ${err?.message || err}`;
     console.error('[sam]', message);
-    return Response.json({ error: message }, { status: err instanceof MetaApiError ? 502 : 500 });
+    return Response.json({ error: message }, { status: err instanceof ProviderError ? 502 : 500 });
   }
 }

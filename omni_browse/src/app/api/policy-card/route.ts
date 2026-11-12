@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { createHash } from 'node:crypto';
-import { metaEnv, MetaApiError } from '@/lib/meta';
+import { getProvider, ProviderError } from '@/lib/provider';
 import { guard, LIMITS, readJsonLimited } from '@/lib/rate-limit';
 
 /**
@@ -11,7 +11,6 @@ import { guard, LIMITS, readJsonLimited } from '@/lib/rate-limit';
  * Generation takes 10–20 s; results are cached by the policy details.
  */
 
-const MODEL = process.env.META_MODEL_IMAGE || 'muse-image-1.0';
 // Small LRU: each entry is a generated image of hundreds of KB, and the key comes from user-supplied text.
 const CACHE_MAX = 20;
 const cache = new Map<string, { dataUrl: string; ms: number }>();
@@ -79,30 +78,20 @@ export async function POST(req: NextRequest) {
   };
   const prompt = buildPrompt(input);
   const key = createHash('sha1').update(prompt).digest('hex');
+  const provider = getProvider();
+  const MODEL = provider.models.image;
   const hit = cacheGet(key);
   if (hit) return Response.json({ ...hit, cached: true, model: MODEL });
 
   const t0 = Date.now();
   try {
-    const env = metaEnv();
-    const res = await fetch(`${env.baseUrl}/images/generations`, {
-      method: 'POST',
-      signal: AbortSignal.timeout(90000),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.apiKey}` },
-      body: JSON.stringify({ model: MODEL, prompt, n: 1, size: '1024x1024', response_format: 'b64_json' }),
-    });
-    if (!res.ok) throw new MetaApiError(res.status, await res.text());
-    const json: any = await res.json();
-    const item = json.data?.[0];
-    if (!item?.b64_json) throw new MetaApiError(502, 'Muse Image returned no image data');
-    const format = String(json.output_format || 'webp').toLowerCase();
-    const mime = format === 'png' ? 'image/png' : format === 'jpeg' || format === 'jpg' ? 'image/jpeg' : 'image/webp';
-    const out = { dataUrl: `data:${mime};base64,${item.b64_json}`, ms: Date.now() - t0 };
+    const { dataUrl } = await provider.generateImage(prompt, { timeoutMs: 90000 });
+    const out = { dataUrl, ms: Date.now() - t0 };
     cacheSet(key, out);
     return Response.json({ ...out, cached: false, model: MODEL });
   } catch (err: any) {
-    const message = err instanceof MetaApiError ? err.message : `Policy card generation failed: ${err?.message || err}`;
+    const message = err instanceof ProviderError ? err.message : `Policy card generation failed: ${err?.message || err}`;
     console.error('[policy-card]', message);
-    return Response.json({ error: message }, { status: err instanceof MetaApiError ? 502 : 500 });
+    return Response.json({ error: message }, { status: err instanceof ProviderError ? 502 : 500 });
   }
 }
