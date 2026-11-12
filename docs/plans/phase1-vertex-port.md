@@ -6,7 +6,7 @@ Written 12 Nov 2026. Hosted Google models on Vertex AI, one project, one service
 
 - **Provider switch:** `MODEL_PROVIDER=meta|vertex` (default `meta` until credentials exist; then `vertex`). One switch for the web app and the agent. No silent fallback between providers: a Vertex error is a Vertex error.
 - **Credentials:** `GOOGLE_APPLICATION_CREDENTIALS=/path/to/sa.json` (Application Default Credentials), `GOOGLE_CLOUD_PROJECT=<project-id>`, `GOOGLE_CLOUD_LOCATION=<location>`. Never an API key in production. The JSON file lives outside the repo; on the host it goes in `secrets/` next to `.env.local` and is mounted read-only.
-- **Location:** Pipecat 1.14's Vertex service documents `global` as the only location serving the Gemini 3 series, with regional endpoints serving the 2.5 series. Decision (12 Nov 2026): `GOOGLE_CLOUD_LOCATION=global`. The plan's earlier Mumbai-residency claim is withdrawn; residency is an open item per customer, not a launch property.
+- **Location:** Pipecat 1.14's Vertex service documents `global` as the only location serving the Gemini 3 series, with regional endpoints serving the 2.5 series. Decision (12 Nov 2026): `GOOGLE_CLOUD_LOCATION=global`, and only the latest 3.x series models; the 2.5 series is never used, at any location. The plan's earlier Mumbai-residency claim is withdrawn; residency waits for regional 3.x availability.
 - **Model IDs (pinned in env, never a family name):**
   - `VERTEX_MODEL_LIVE=gemini-3.8-live` (both agents' voice; transcripts; tools)
   - `VERTEX_MODEL_FLASH=gemini-3.8-flash` (documents, boxes, extraction)
