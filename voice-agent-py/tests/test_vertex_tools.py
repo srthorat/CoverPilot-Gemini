@@ -549,3 +549,69 @@ def test_vertex_text_call_asks_the_flash_model_with_the_judge_client(monkeypatch
     assert config.system_instruction == "SYSTEM" and config.response_mime_type == "application/json" and config.temperature == 0
     asyncio.run(ask("S", "U"))
     assert calls[1][2].response_mime_type == "text/plain"
+
+
+def test_devanagari_share_counts_letters_only():
+    from coverpilot.vertex import devanagari_share
+
+    assert devanagari_share("मासिक प्रीमियम") == 1.0
+    assert devanagari_share("masik premium") == 0.0
+    assert devanagari_share("") == 0.0
+    assert 0.3 < devanagari_share("free look पीरियड") < 0.5
+
+
+def test_romanised_hindi_voice_turn_is_corrected_on_the_page_and_in_the_tracker():
+    from coverpilot.vertex import VertexTurnTracker
+
+    session = SessionState(lang="hi")
+    sent = []
+    asked = []
+
+    async def fake_ask(system, user, *, json=False):
+        asked.append(user)
+        return "मासिक प्रीमियम के लिए ग्रेस पीरियड कितना होता है?"
+
+    async def push(frame, direction=FrameDirection.DOWNSTREAM):
+        sent.append(frame)
+
+    async def main():
+        tracker = VertexTurnTracker(session, script_ask=fake_ask)
+        tracker.push_frame = push
+        await tracker.process_frame(
+            TranscriptionFrame(text="masik premium ke liye grace period kitna hota hai", user_id="u", timestamp="0"),
+            FrameDirection.UPSTREAM,
+        )
+        await asyncio.sleep(0.05)  # the correction runs in the background
+
+    asyncio.run(main())
+    data = [f.data for f in sent if isinstance(f, RTVIServerMessageFrame)]
+    turn = next(d for d in data if d["type"] == "user_turn")
+    fix = next(d for d in data if d["type"] == "user_turn_script")
+    assert turn["seq"] == fix["seq"] == 1
+    assert fix["text"].startswith("मासिक")
+    assert session.user_turns[-1] == fix["text"]  # judge and memory read the corrected text
+    assert asked and "masik premium" in asked[0]
+
+
+def test_english_and_already_devanagari_turns_are_not_sent_to_the_transliterator():
+    from coverpilot.vertex import VertexTurnTracker
+
+    session = SessionState(lang="hi")
+    asked = []
+
+    async def fake_ask(system, user, *, json=False):
+        asked.append(user)
+        return "x"
+
+    async def push(frame, direction=FrameDirection.DOWNSTREAM):
+        pass
+
+    async def main():
+        tracker = VertexTurnTracker(session, script_ask=fake_ask)
+        tracker.push_frame = push
+        await tracker.process_frame(TranscriptionFrame(text="मासिक प्रीमियम क्या है", user_id="u", timestamp="0"), FrameDirection.UPSTREAM)
+        await tracker.process_frame(TranscriptionFrame(text="what is the free look period", user_id="u", timestamp="0"), FrameDirection.UPSTREAM)
+        await asyncio.sleep(0.05)
+
+    asyncio.run(main())
+    assert asked == []

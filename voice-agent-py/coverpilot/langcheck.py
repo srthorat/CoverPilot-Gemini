@@ -65,6 +65,27 @@ def devanagari_share(text: str) -> float:
     return 0.0 if dev + lat == 0 else dev / (dev + lat)
 
 
+# Romanised (Latin-letter) Hindi and Marathi function words, as a recogniser writes them. Only words an English sentence
+# does not use: "to", "is", "a" and the like are left out on purpose.
+_ROMAN_MARKERS = {
+    "hai", "hain", "ho", "hota", "hoti", "hote", "kya", "kitna", "kitni", "kitne", "kaun", "ke", "ka", "ki", "liye",
+    "mein", "mera", "meri", "mere", "mujhe", "aap", "aapka", "aapki", "nahi", "nahin", "kar", "karna", "karein",
+    "kijiye", "batao", "bataiye", "sakta", "sakti", "sakte", "ban", "jaye", "jaaye", "kaise", "kyun", "kyu", "aur",
+    "yeh", "ye", "woh", "wo", "hum", "main", "mhanje", "kay", "ahe", "aahe", "tumhi", "tumhala", "mala", "majhya",
+    "majha", "kasa", "kiti", "pahije", "tumcha", "tumchi", "ani",
+}
+
+
+def looks_romanised(text: str) -> bool:
+    """True when a Latin-letter sentence is spoken Hindi or Marathi: at least two romanised function words, a third or
+    more of the words. English questions do not reach this bar."""
+    tokens = [t for t in _SPLIT.split(text.lower()) if t]
+    if not tokens or _DEVANAGARI.search(text):
+        return False
+    hits = sum(1 for t in tokens if t in _ROMAN_MARKERS)
+    return hits >= 2 and hits / len(tokens) >= 0.33
+
+
 def marker_counts(text: str) -> tuple[int, int]:
     """(Hindi marker words, Marathi marker words) found in the text."""
     hi = mr = 0

@@ -21,7 +21,8 @@ export type AgentEvent =
   | { type: 'state'; state: AgentState }
   | { type: 'level'; rms: number; gated: boolean }
   | { type: 'user_transcript'; text: string; final: boolean; turnId: number | null }
-  | { type: 'user_turn'; text: string; turnId: number; source: 'voice' | 'text'; asrTurnMs: number | null; kbChunks?: KbChunk[] }
+  | { type: 'user_turn'; text: string; turnId: number; source: 'voice' | 'text'; asrTurnMs: number | null; kbChunks?: KbChunk[]; seq?: number }
+  | { type: 'user_turn_script'; seq: number; text: string }
   | { type: 'agent_start'; turnId: number }
   | { type: 'agent_text'; delta: string }
   | { type: 'agent_ack'; text: string; ms?: number }
@@ -222,8 +223,11 @@ export class VoiceAgentClient {
           switch (data.type) {
             case 'user_turn':
               this.turnCounter += 1;
-              emit({ type: 'user_turn', text: String(data.text || ''), turnId: this.turnCounter, source: data.source === 'text' ? 'text' : 'voice', asrTurnMs: null, kbChunks: Array.isArray(data.kbChunks) ? data.kbChunks : undefined });
+              emit({ type: 'user_turn', text: String(data.text || ''), turnId: this.turnCounter, source: data.source === 'text' ? 'text' : 'voice', asrTurnMs: null, kbChunks: Array.isArray(data.kbChunks) ? data.kbChunks : undefined, seq: typeof data.seq === 'number' ? data.seq : undefined });
               emit({ type: 'state', state: 'thinking' });
+              break;
+            case 'user_turn_script':
+              emit({ type: 'user_turn_script', seq: Number(data.seq) || 0, text: String(data.text || '') });
               break;
             case 'agent_start':
               emit({ type: 'agent_start', turnId: this.turnCounter });

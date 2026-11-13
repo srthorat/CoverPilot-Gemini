@@ -33,11 +33,11 @@ The three sample buttons load demo documents: a PAN card, an Aadhaar card and a 
 Source: NexaSure app behaviour (not a regulation).
 
 ## Who sees my identity documents
-This demo uses only the bundled fictional sample documents: a PAN card, an Aadhaar card, a salary slip and sample policy documents, so no real document is involved. Pressing a sample button makes very blurry copies in your browser where printed text cannot be read and sends only those through the NexaSure server to Meta's models, which find where the photo, signature, QR code and ID numbers are. Your browser then pixelates those areas on the sharp image and sends only that redacted image to the model that reads the name, date of birth, address and PIN code, so those details do go to Meta. Aadhaar, PAN and bank numbers are never read from it. For policy documents the text is read in your browser and personal numbers are hidden with black bars before anything is used. The app is built to handle a file you choose in the same way, but that is switched off in this demo, and it was tuned on the sample layouts only. Identity numbers you type are kept in your browser and never sent to the assistant.
+This demo uses only the bundled fictional sample documents: a PAN card, an Aadhaar card, a salary slip and sample policy documents, so no real document is involved. Pressing a sample button makes very blurry copies in your browser where printed text cannot be read and sends only those through the NexaSure server to Google's Gemini models, which find where the photo, signature, QR code and ID numbers are. Your browser then pixelates those areas on the sharp image and sends only that redacted image to the model that reads the name, date of birth, address and PIN code, so those details do go to Google's models. Aadhaar, PAN and bank numbers are never read from it. For policy documents the text is read in your browser and personal numbers are hidden with black bars before anything is used. The app is built to handle a file you choose in the same way, but that is switched off in this demo, and it was tuned on the sample layouts only. Identity numbers you type are kept in your browser and never sent to the assistant.
 Source: NexaSure app behaviour (not a regulation).
 
 ## Is this a real insurance offer
-No. NexaSure is a fictional AI-first digital insurance company and this is a demo product built for a hackathon. Nothing here is an offer of insurance, and no real premium is charged.
+No. NexaSure is a fictional AI-first digital insurance company and this is a demo product built to show a voice agent on Google's Gemini models. Nothing here is an offer of insurance, and no real premium is charged.
 Source: NexaSure demo notice.
 
 ## Can the assistant give medical advice

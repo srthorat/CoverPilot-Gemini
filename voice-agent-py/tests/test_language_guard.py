@@ -125,3 +125,14 @@ def test_injector_adds_the_language_line_and_a_retry_starts_from_plain_text():
     injector._refresh(context)
     assert session.retry_turn is False and session.retries_done == 0
     assert "Your previous draft" not in context.messages[-1]["content"]
+
+
+def test_looks_romanised_picks_spoken_hindi_and_not_english():
+    from coverpilot.langcheck import looks_romanised
+
+    assert looks_romanised("masik premium ke liye grace period kitna hota hai")
+    assert looks_romanised("policy lapse ho jaye to kya hota hai")
+    assert looks_romanised("free look period mhanje kay")
+    assert not looks_romanised("what is the free look period")
+    assert not looks_romanised("is this policy a good one for me")
+    assert not looks_romanised("मासिक प्रीमियम क्या है")

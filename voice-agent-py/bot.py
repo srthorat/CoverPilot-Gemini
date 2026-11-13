@@ -212,7 +212,7 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
         session, strict_language=False, append_text_to_context=False, gate=handlers.gate_text_action, on_action=verifier.verify, on_turn_complete=on_turn_complete, on_escalate=on_escalate
     )
     handlers.register(llm)
-    tracker = VertexTurnTracker(session)
+    tracker = VertexTurnTracker(session, script_ask=vertex_text_call(settings))
     llm.cp_handlers = handlers  # kept on the service so a role switch can re-register after a reconnect
     return None, llm, None, context, aggregators, tracker, None, actions, verifier
 

@@ -358,7 +358,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const agentLabel = (role?: 'cobrowse' | 'guardian') => (role === 'guardian' ? 'Integrity Guardian' : 'OmniCB Agent');
   // Short speaker name put in front of a live transcript line, for whichever agent is speaking right now.
   const agentShort = () => (modeRef.current === 'guardian' ? 'Integrity Guardian' : 'OmniCB');
-  type ChatMessage = { id?: number; sender: 'user' | 'agent'; role?: 'cobrowse' | 'guardian'; text: string; time: string };
+  const userBubbleText = (source: 'voice' | 'text', text: string) =>
+    devRef.current
+      ? source === 'voice' ? `[You • ${roleLabel('asr')}]: "${text}"` : `[You]: "${text}"`
+      : `${source === 'voice' ? '' : ''} You: "${text}"`;
+  type ChatMessage = { id?: number; seq?: number; sender: 'user' | 'agent'; role?: 'cobrowse' | 'guardian'; text: string; time: string };
   const [chatMessages, rawSetChatMessages] = useState<ChatMessage[]>([
     {
       sender: 'agent',
@@ -1268,14 +1272,12 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         ]);
         setChatMessages((prev) => [
           ...prev,
-          {
-            sender: 'user',
-            text: devRef.current
-              ? ev.source === 'voice' ? `[You • ${roleLabel('asr')}]: "${ev.text}"` : `[You]: "${ev.text}"`
-              : `${ev.source === 'voice' ? '' : ''} You: "${ev.text}"`,
-            time: stampNow(),
-          },
+          { sender: 'user', seq: ev.seq, text: userBubbleText(ev.source, ev.text), time: stampNow() },
         ]);
+        break;
+      case 'user_turn_script':
+        // The Devanagari form of a romanised voice turn, a moment after the line appeared (see VertexTurnTracker).
+        setChatMessages((prev) => prev.map((m) => (m.seq === ev.seq && m.sender === 'user' ? { ...m, text: userBubbleText('voice', ev.text) } : m)));
         break;
       case 'agent_start':
         currentAgentMsgIdRef.current = Date.now() + Math.random();

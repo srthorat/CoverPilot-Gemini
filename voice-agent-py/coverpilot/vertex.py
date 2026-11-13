@@ -38,7 +38,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 
 from .asr_corrections import correct as asr_correct
-from .langcheck import expected_reply_language
+from .langcheck import expected_reply_language, looks_romanised
 from .logsafe import safe_action, safe_text
 from .prompt import TARGET_ELEMENT_IDS, VERIFIER_SYSTEM_PROMPT
 from .session import GUARDIAN_PERSONA, SessionState
@@ -436,9 +436,12 @@ class VertexTurnTracker(FrameProcessor):
     that arrives upstream, or from typed text going downstream) the way ScreenStateInjector does on Meta, and
     sends the "user_turn" message the presenter view shows. Application notes are not customer turns."""
 
-    def __init__(self, session: SessionState, **kwargs):
+    def __init__(self, session: SessionState, *, script_ask: Any = None, **kwargs):
         super().__init__(**kwargs)
         self._session = session
+        self._script_ask = script_ask  # flash-model text call; converts romanised Hindi or Marathi to Devanagari
+        self._seq = 0
+        self._scripts: set[asyncio.Task] = set()
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -470,7 +473,45 @@ class VertexTurnTracker(FrameProcessor):
         # "Looking in your policy: page N"); the passages themselves travel as a note (typed text) or through search_policy.
         s.last_kb_chunks = policy_chunks(s, text, policy_hits(s, text))
         logger.info(f"[turn] user ({source}, {s.role}): {safe_text(text)} | pending_approvals={len((s.screen_state or {}).get('pendingApprovals') or [])}")
-        await self.push_frame(RTVIServerMessageFrame(data={"type": "user_turn", "text": text, "source": source, "kbChunks": list(s.last_kb_chunks)}))
+        self._seq += 1
+        seq = self._seq
+        await self.push_frame(RTVIServerMessageFrame(data={"type": "user_turn", "seq": seq, "text": text, "source": source, "kbChunks": list(s.last_kb_chunks)}))
+        if source == "voice" and s.lang in ("hi", "mr") and self._script_ask is not None and looks_romanised(text):
+            # Gemini Live writes spoken Hindi and Marathi in Latin letters. The reply does not wait for this: the page
+            # gets the Devanagari line a moment later, and the tracker's copy (judge, memory) is corrected too.
+            task = asyncio.get_running_loop().create_task(self._script_turn(seq, text))
+            self._scripts.add(task)
+            task.add_done_callback(self._scripts.discard)
+
+    async def _script_turn(self, seq: int, raw: str) -> None:
+        s = self._session
+        lang_name = {"hi": "Hindi", "mr": "Marathi"}.get(s.lang, "Hindi")
+        try:
+            out = (await self._script_ask(
+                f"You convert a spoken {lang_name} sentence that was written in Latin letters into {lang_name} in Devanagari script. "
+                "Keep English words customers use in English (product terms such as free look, rider names, Section 45, IRDAI, NexaSure) "
+                "in Latin letters. Do not translate, answer or add anything. Output only the Devanagari text.",
+                f"Language: {lang_name}\nText: {raw}",
+                json=False,
+            )).strip()
+        except Exception as e:
+            logger.warning(f"[turn] transliteration skipped: {type(e).__name__}: {e}")
+            return
+        if not out or devanagari_share(out) < 0.6 or out == raw:
+            return
+        # The tracker's copy first (the judge and memory read it), then the page.
+        s.user_turns = [out if t == raw else t for t in s.user_turns]
+        if s.last_user_text == raw:
+            s.last_user_text = out
+        await self.push_frame(RTVIServerMessageFrame(data={"type": "user_turn_script", "seq": seq, "text": out}))
+
+
+def devanagari_share(text: str) -> float:
+    """Share of the letters in text that are Devanagari (0 to 1); 0 for text with no letters."""
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return 0.0
+    return sum(1 for c in letters if "\u0900" <= c <= "\u097f") / len(letters)
 
 
 def note_frame(text: str) -> LLMMessagesAppendFrame:
