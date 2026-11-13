@@ -75,6 +75,7 @@ from coverpilot.processors import (
     ActionMarkerFilter,
     ScreenStateInjector,
     WonderVerifier,
+    LiveTurnGuard,
 )
 from coverpilot.prompt import build_system_prompt
 from coverpilot.session import (
@@ -90,6 +91,8 @@ from coverpilot.session import (
     voice_for,
 )
 from coverpilot.vertex import (
+    cut_live_reply,
+    prepare_live_credentials,
     VertexToolHandlers,
     VertexTurnTracker,
     apply_role,
@@ -152,6 +155,9 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
             voice=gemini_voice_for(session.active_persona()),
             language=gemini_language_for(session.lang, session.accent),
             temperature=0.2,
+            # A reply that never ends (seen in Hindi: audio streamed for 90 s with no turn_complete) blocks every later
+            # question, because the pipeline keeps the bot 'speaking' until the turn completes. The cap ends it at the model.
+            max_tokens=settings.vertex_live_max_tokens,
         ),
         # The welcome line is sent by bot.py (auto_welcome) or by the web app; the model must not greet on its own.
         inference_on_context_initialization=False,
@@ -334,15 +340,23 @@ def load_customer_memory(session: SessionState, customer_id: str | None) -> dict
 
 async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None = None, *, lang: str = "en", persona: str = "veena", accent: str = "in", customer_id: str | None = None, auto_welcome: bool = True, tts_provider: str = "google", prior_turns=None):
     settings = Settings.load()
+    if os.getenv("DEBUG_LOOP_WATCHDOG") == "1":
+        from coverpilot.loopwatch import start_loop_watchdog
+
+        start_loop_watchdog()
     session = SessionState(lang=lang, persona=persona, accent=accent)
     session.prior_turns_text = render_prior_turns(prior_turns)
     memory = load_customer_memory(session, customer_id)
+    if settings.is_vertex:
+        await prepare_live_credentials(settings)  # token refresh in a thread, not on the loop (see coverpilot.vertex)
     stt, llm, tts, context, aggregators, injector, ack, actions, verifier = build_processors(settings, session, tts_provider=tts_provider)
     rtvi = RTVIProcessor()
     vertex = settings.is_vertex
 
     # None entries (stt, tts and ack on Vertex) are simply left out of the pipeline.
-    stages = [transport.input(), rtvi, stt, aggregators.user(), injector, ack, llm, actions, verifier, tts, transport.output(), aggregators.assistant()]
+    # Ends a Live reply whose audio stopped without turn_complete, and cuts one that runs past the time limit.
+    guard = LiveTurnGuard(on_runaway=lambda: cut_live_reply(llm)) if vertex else None
+    stages = [transport.input(), rtvi, stt, aggregators.user(), injector, ack, llm, guard, actions, verifier, tts, transport.output(), aggregators.assistant()]
     pipeline = Pipeline([p for p in stages if p is not None])
     task = PipelineTask(
         pipeline,
@@ -704,6 +718,11 @@ def _patch_offer_request_model() -> None:
 
 if __name__ == "__main__":
     _patch_offer_request_model()
+    if os.getenv("MODEL_PROVIDER", "").lower() == "vertex":
+        # Importing google.genai and pipecat's Vertex service takes about two seconds; done here, not inside the
+        # first customer's session on the event loop.
+        import google.genai  # noqa: F401
+        import pipecat.services.google.gemini_live.vertex.llm  # noqa: F401
     from pipecat.runner.run import app as _runner_app
     from pipecat.runner.run import main
 

@@ -61,6 +61,7 @@ class Settings:
     vertex_model_flash: str = VERTEX_DEFAULTS["flash"]
     vertex_model_judge: str = VERTEX_DEFAULTS["judge"]
     vertex_live_voice: str = VERTEX_DEFAULTS["voice"]
+    vertex_live_max_tokens: int = 1500  # VERTEX_LIVE_MAX_TOKENS: hard cap on one Live reply (about 45 s of audio); the prompt asks for 35 words
     vertex_thinking_budget: int = 0  # VERTEX_THINKING_BUDGET for the judge call; 0 = answer without a thinking pass (fastest). Never sent to the Live session.
 
     @property
@@ -106,5 +107,6 @@ class Settings:
             vertex_model_flash=(os.getenv("VERTEX_MODEL_FLASH") or VERTEX_DEFAULTS["flash"]).strip(),
             vertex_model_judge=(os.getenv("VERTEX_MODEL_JUDGE") or VERTEX_DEFAULTS["judge"]).strip(),
             vertex_live_voice=(os.getenv("VERTEX_LIVE_VOICE") or VERTEX_DEFAULTS["voice"]).strip(),
+            vertex_live_max_tokens=max(200, int(os.getenv("VERTEX_LIVE_MAX_TOKENS") or 1500)),
             vertex_thinking_budget=max(0, int(os.getenv("VERTEX_THINKING_BUDGET") or 0)),
         )

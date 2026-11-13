@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import os
 import copy
 import json
 import time
@@ -594,12 +595,111 @@ def seed_messages(s: SessionState, system: str) -> list[dict[str, Any]]:
     return messages
 
 
+
+_judge_client: Any = None
+_live_credentials: Any = None
+_CLOUD_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+
+
+async def judge_client(settings: Any) -> Any:
+    """One genai client per process for the judge model. Building a client loads the CA bundle and a TLS context
+    (about 0.3 s of blocking work); done once, in a thread, instead of on the event loop for every verdict."""
+    global _judge_client
+    if _judge_client is None:
+        from google import genai
+
+        project, location = settings.google_project, settings.google_location
+        _judge_client = await asyncio.to_thread(lambda: genai.Client(vertexai=True, project=project, location=location))
+    return _judge_client
+
+
+async def prepare_live_credentials(settings: Any) -> Any:
+    """Service-account credentials for the Live service, loaded once per process and refreshed off the event loop.
+    Pipecat's Vertex service refreshes its token synchronously in __init__ (an HTTPS round trip of about a second),
+    which froze every other live session's audio while a new customer joined. The subclass returned by
+    live_service_class() hands pipecat these credentials instead."""
+    global _live_credentials
+    from google.auth.transport.requests import Request
+
+    if _live_credentials is None:
+        path = getattr(settings, "google_credentials_path", None)
+        if path:
+            from google.oauth2 import service_account
+
+            _live_credentials = await asyncio.to_thread(service_account.Credentials.from_service_account_file, path, scopes=[_CLOUD_SCOPE])
+        else:
+            import google.auth
+
+            creds, _project = await asyncio.to_thread(google.auth.default, scopes=[_CLOUD_SCOPE])
+            _live_credentials = creds
+    creds = _live_credentials
+    expiry = getattr(creds, "expiry", None)
+    expiring_soon = expiry is not None and (expiry.timestamp() - time.time()) < 300
+    if not getattr(creds, "valid", False) or expiring_soon:
+        await asyncio.to_thread(creds.refresh, Request())
+    return creds
+
+
+async def cut_live_reply(llm: Any) -> None:
+    """Stop a Live reply that is running away. Completing an (empty) client turn makes the server interrupt the
+    generation in progress and send turn_complete, which releases the pipeline (the same path a barge-in takes)."""
+    session = getattr(llm, "_session", None)
+    if session is None or getattr(llm, "_disconnecting", False):
+        return
+    try:
+        await session.send_client_content(turn_complete=True)
+    except Exception as e:  # the session may be closing; the guard has already ended the turn locally
+        logger.warning(f"[live] could not cut the running reply: {type(e).__name__}: {e}")
+
+
+def live_credentials() -> Any:
+    """The credentials prepared by prepare_live_credentials, or None before the first call."""
+    return _live_credentials
+
 def live_service_class() -> Any:
     """The Live service with one addition: an appended message may carry an image next to its text (the screenshot).
     Pipecat's append sends text only, so such a message is sent here as a client-content turn with an inline image."""
     from pipecat.services.google.gemini_live.vertex.llm import GeminiLiveVertexLLMService
 
     class CoverPilotLiveService(GeminiLiveVertexLLMService):
+        @staticmethod
+        def _get_credentials(credentials: Any, credentials_path: Any) -> Any:
+            # Prepared off the loop by prepare_live_credentials(); pipecat's own path refreshes synchronously.
+            prepared = live_credentials()
+            if prepared is not None:
+                return prepared
+            return GeminiLiveVertexLLMService._get_credentials(credentials, credentials_path)
+
+        async def _handle_server_message(self, message: Any) -> None:
+            if os.getenv("DEBUG_LIVE_MESSAGES") == "1":
+                sc = getattr(message, "server_content", None)
+                parts = []
+                if sc is not None:
+                    mt = getattr(sc, "model_turn", None)
+                    if mt is not None:
+                        kinds = [("audio" if getattr(p, "inline_data", None) else "text") for p in (getattr(mt, "parts", None) or [])]
+                        parts.append(f"model_turn={kinds}")
+                    for attr in ("turn_complete", "interrupted", "generation_complete"):
+                        if getattr(sc, attr, None):
+                            parts.append(attr)
+                    if getattr(sc, "output_transcription", None):
+                        parts.append("out_transcript")
+                    if getattr(sc, "input_transcription", None):
+                        parts.append("in_transcript")
+                    st = getattr(sc, "interaction_status", None)
+                    if st is not None:
+                        parts.append(f"status={getattr(st, 'value', st)}")
+                if getattr(message, "tool_call", None):
+                    parts.append("tool_call")
+                if getattr(message, "usage_metadata", None):
+                    parts.append("usage")
+                if getattr(message, "go_away", None):
+                    parts.append(f"GO_AWAY={message.go_away}")
+                if getattr(message, "session_resumption_update", None):
+                    parts.append("resumption")
+                logger.debug(f"[live<-] {' '.join(parts) or type(message).__name__}")
+            await super()._handle_server_message(message)
+
         async def _handle_messages_append(self, frame: LLMMessagesAppendFrame) -> None:
             messages = [m for m in (frame.messages or []) if isinstance(m, dict)]
             if not any(message_image(m) for m in messages) or self._context is None or self._disconnecting or not self._session:
@@ -663,10 +763,9 @@ async def apply_role(llm: Any, *, role: str, system_instruction: str, tools: lis
 async def vertex_judge(settings: Any, *, user_turns: list[str], screen_state: dict[str, Any], actions: list[Any], timeout_s: float = 30.0) -> tuple[str, dict[str, Any]]:
     """The independent verdict on an applied action, on the judge model (a different model from the actor).
     Returns (raw model text, usage). Same prompt and same contract as the Meta Wonder call."""
-    from google import genai
     from google.genai import types
 
-    client = genai.Client(vertexai=True, project=settings.google_project, location=settings.google_location)
+    client = await judge_client(settings)
     user = (
         f"RECENT CUSTOMER TURNS (oldest first): {json.dumps(user_turns, ensure_ascii=False)}\n"
         f"LIVE SCREEN STATE: {json.dumps(screen_state or {}, ensure_ascii=False)}\n"

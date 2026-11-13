@@ -416,3 +416,112 @@ def test_a_guardian_text_action_cannot_change_the_application_but_a_cobrowse_one
     move = '{"targetElementId":null,"actionTitle":"Back to step 1","fieldAction":{"type":"navigate","step":1}}'
     applied, acts = asyncio.run(drive("guardian", move))
     assert len(applied) == 1 and applied[0]["fieldActions"] == [{"type": "navigate", "step": 1}]  # a review move is allowed
+
+
+def test_judge_client_is_built_once_per_process(monkeypatch):
+    import coverpilot.vertex as vertex
+
+    monkeypatch.setattr(vertex, "_judge_client", None)
+    made = []
+
+    class FakeClient:
+        def __init__(self, **kw):
+            made.append(kw)
+
+    import google.genai as genai
+
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    settings = SimpleNamespace(google_project="p", google_location="global")
+    a = asyncio.run(vertex.judge_client(settings))
+    b = asyncio.run(vertex.judge_client(settings))
+    assert a is b and len(made) == 1 and made[0] == {"vertexai": True, "project": "p", "location": "global"}
+
+
+def test_live_credentials_are_refreshed_once_and_reused(monkeypatch):
+    import coverpilot.vertex as vertex
+
+    monkeypatch.setattr(vertex, "_live_credentials", None)
+
+    class FakeCreds:
+        refreshed = 0
+        valid = False
+        expiry = None
+
+        def refresh(self, request):
+            self.refreshed += 1
+            self.valid = True
+
+    fake = FakeCreds()
+    from google.oauth2 import service_account
+
+    monkeypatch.setattr(service_account.Credentials, "from_service_account_file", staticmethod(lambda path, scopes: fake))
+    settings = SimpleNamespace(google_credentials_path="/tmp/sa.json")
+    assert asyncio.run(vertex.prepare_live_credentials(settings)) is fake
+    assert asyncio.run(vertex.prepare_live_credentials(settings)) is fake
+    assert fake.refreshed == 1  # valid again: no second round trip
+    assert vertex.live_credentials() is fake
+    # The Live service subclass hands pipecat the prepared credentials instead of refreshing on the loop.
+    cls = vertex.live_service_class()
+    assert cls._get_credentials(None, "/tmp/sa.json") is fake
+
+
+def test_live_turn_guard_ends_a_reply_whose_audio_stopped_without_turn_complete():
+    from pipecat.frames.frames import TTSAudioRawFrame, TTSStoppedFrame
+
+    from coverpilot.processors import LiveTurnGuard
+
+    async def run(stop_arrives: bool):
+        guard = LiveTurnGuard(silence_s=0.2)
+        out = []
+
+        async def push(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(type(frame).__name__)
+
+        guard.push_frame = push
+        audio = TTSAudioRawFrame(audio=b"\x01\x00" * 160, sample_rate=24000, num_channels=1)
+        await guard.process_frame(audio, FrameDirection.DOWNSTREAM)
+        await asyncio.sleep(0.1)
+        await guard.process_frame(audio, FrameDirection.DOWNSTREAM)
+        if stop_arrives:
+            await guard.process_frame(TTSStoppedFrame(), FrameDirection.DOWNSTREAM)
+        await asyncio.sleep(0.45)
+        await guard.cleanup()
+        return guard, out
+
+    guard, names = asyncio.run(run(stop_arrives=False))
+    assert names.count("TTSStoppedFrame") == 1 and guard.released == 1
+    guard, names = asyncio.run(run(stop_arrives=True))
+    assert names.count("TTSStoppedFrame") == 1 and guard.released == 0
+
+
+def test_live_turn_guard_cuts_a_reply_that_runs_past_the_time_limit():
+    from pipecat.frames.frames import TTSAudioRawFrame, TTSStoppedFrame
+
+    from coverpilot.processors import LiveTurnGuard
+
+    async def run():
+        cuts = []
+
+        async def on_runaway():
+            cuts.append(1)
+
+        guard = LiveTurnGuard(silence_s=5.0, max_reply_s=0.3, on_runaway=on_runaway)
+        out = []
+
+        async def push(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(type(frame).__name__)
+
+        guard.push_frame = push
+        audio = TTSAudioRawFrame(audio=b"\x01\x00" * 160, sample_rate=24000, num_channels=1)
+        for _ in range(6):  # audio keeps streaming past the limit
+            await guard.process_frame(audio, FrameDirection.DOWNSTREAM)
+            await asyncio.sleep(0.1)
+        assert cuts == [1] and guard.cut == 1  # asked once, not every tick
+        await guard.process_frame(TTSStoppedFrame(), FrameDirection.DOWNSTREAM)  # the server's turn_complete
+        await guard.process_frame(audio, FrameDirection.DOWNSTREAM)  # next reply starts a new clock
+        await asyncio.sleep(0.1)
+        await guard.cleanup()
+        return cuts, out
+
+    cuts, out = asyncio.run(run())
+    assert cuts == [1] and out.count("TTSStoppedFrame") == 1

@@ -24,13 +24,16 @@ from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
     Frame,
+    Frame,
     InterruptionFrame,
     LLMContextFrame,
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
     LLMTextFrame,
     MetricsFrame,
+    TTSAudioRawFrame,
     TTSSpeakFrame,
+    TTSStoppedFrame,
 )
 from pipecat.metrics.metrics import LLMUsageMetricsData
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
@@ -606,3 +609,67 @@ class AckProcessor(FrameProcessor):
             raise
         except Exception as e:
             logger.debug(f"[ack] skipped: {e}")
+
+
+class LiveTurnGuard(FrameProcessor):
+    """Ends a Gemini Live reply whose audio has stopped but whose turn never completed.
+
+    The output transport decides "bot stopped speaking" from TTSStoppedFrame alone once TTS audio has flowed, and the
+    Live service pushes that frame only on the server's turn_complete. When the server stops streaming without one
+    (seen on the Vertex path: audio ends, no turn_complete, no further message), the bot stays "speaking", the
+    assistant aggregator defers every context push, and no later question is ever sent to the model. This processor
+    sits right after the Live service: when it has seen reply audio and then nothing for `silence_s`, it pushes the
+    TTSStoppedFrame itself, which releases the transport and the aggregator. A real TTSStoppedFrame arriving later is
+    harmless (the transport ignores a stop while not speaking)."""
+
+    def __init__(self, *, silence_s: float = 5.0, max_reply_s: float = 40.0, on_runaway: Callable[[], Awaitable[None]] | None = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._silence_s = silence_s
+        self._max_reply_s = max_reply_s
+        self._on_runaway = on_runaway
+        self._speaking = False
+        self._last_audio = 0.0
+        self._reply_started = 0.0
+        self._cut_sent = False
+        self._task: asyncio.Task | None = None
+        self.released = 0  # how many turns this guard had to end (tests, logs)
+        self.cut = 0  # how many replies it asked the model to stop
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        if isinstance(frame, TTSAudioRawFrame):
+            now = time.monotonic()
+            if not self._speaking:
+                self._speaking = True
+                self._reply_started = now
+                self._cut_sent = False
+            self._last_audio = now
+            if self._task is None or self._task.done():
+                self._task = asyncio.get_running_loop().create_task(self._watch())
+        elif isinstance(frame, (TTSStoppedFrame, InterruptionFrame)):
+            self._speaking = False
+        await self.push_frame(frame, direction)
+
+    async def _watch(self) -> None:
+        while self._speaking:
+            now = time.monotonic()
+            if self._on_runaway is not None and not self._cut_sent and now - self._reply_started >= self._max_reply_s:
+                # The model is still streaming after the time limit (a reply that never ends): ask it to stop. The
+                # server answers with turn_complete, which ends the turn through the normal path.
+                self._cut_sent = True
+                self.cut += 1
+                logger.warning(f"[live] reply still streaming after {self._max_reply_s:.0f}s; asking the model to stop")
+                await self._on_runaway()
+            remaining = min(self._silence_s - (now - self._last_audio), max(0.1, self._max_reply_s - (now - self._reply_started)) if not self._cut_sent else self._silence_s)
+            if remaining > 0:
+                await asyncio.sleep(remaining)
+                continue
+            self._speaking = False
+            self.released += 1
+            logger.warning(f"[live] reply audio stopped {self._silence_s:.0f}s ago without turn_complete; ending the bot turn so the next question can go through")
+            await self.push_frame(TTSStoppedFrame())
+
+    async def cleanup(self) -> None:
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+        await super().cleanup()
