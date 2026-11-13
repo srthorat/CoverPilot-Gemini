@@ -88,7 +88,7 @@ const TIMELINE: Array<{ key: keyof TurnMarks; label: string; color: string }> = 
   { key: 'ack', label: 'Ack', color: 'bg-yellow-400' },
   { key: 'firstToken', label: 'First token', color: 'bg-green-400' },
   { key: 'firstAudio', label: 'First audio', color: 'bg-blue-400' },
-  { key: 'verified', label: 'Wonder verified', color: 'bg-purple-400' },
+  { key: 'verified', label: `${roleLabel('judge')} verified`, color: 'bg-purple-400' },
 ];
 
 function Timeline({ marks }: { marks: TurnMarks }) {
@@ -245,7 +245,7 @@ export function PresenterPanel({ turns, memoryFacts, agentState, stats, usage, c
             {/* User text */}
             <div className="bg-[#1a1035] rounded-lg p-2.5 mb-2">
               <div className="text-[10px] text-slate-400 mb-1">
-                {latest.source === 'voice' ? '🎙 Muse Voice Transcribe 1.0' : '⌨ Text input'}
+                {latest.source === 'voice' ? `🎙 ${roleLabel('asr')}` : '⌨ Text input'}
               </div>
               <div className="text-white text-[12px] leading-relaxed">"{latest.userText}"</div>
             </div>

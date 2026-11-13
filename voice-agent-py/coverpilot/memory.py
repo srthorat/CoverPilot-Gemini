@@ -2,8 +2,8 @@
 
 What the customer has told the agent before (name, family, decisions, worries) is
 kept per customer id and placed in the prompt when they return. Facts are
-extracted by Muse Spark in the background after each completed turn, so the
-spoken path never waits on it. Nothing is stored unless a customer id is given.
+extracted by a text model in the background after each completed turn (Muse Spark
+on the Meta path, Gemini Flash on Vertex), so the spoken path never waits on it. Nothing is stored unless a customer id is given.
 """
 
 from __future__ import annotations
@@ -17,8 +17,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-import aiohttp
 from loguru import logger
+
+from .textcall import TextCall, meta_text_call
 
 # A customer id is the only thing that proves whose memory a session may read or delete, so it has to
 # be an unguessable secret: a UUID or at least 32 hex characters (128 bits). Anything shorter, such as
@@ -87,13 +88,15 @@ class MemoryStore:
 
 
 class MemoryWriter:
-    """Background fact extraction with Muse Spark after each completed turn."""
+    """Background fact extraction after each completed turn, on whatever text model ``ask`` reaches."""
 
-    def __init__(self, store: MemoryStore, *, api_key: str, base_url: str, model: str):
+    def __init__(self, store: MemoryStore, *, ask: TextCall | None = None, api_key: str | None = None, base_url: str | None = None, model: str | None = None):
         self._store = store
-        self._api_key = api_key
-        self._base_url = base_url
-        self._model = model
+        if ask is None:
+            if not (api_key and base_url and model):
+                raise ValueError("MemoryWriter needs an ask callable or the Meta api_key, base_url and model")
+            ask = meta_text_call(api_key=api_key, base_url=base_url, model=model, reasoning_effort="low")
+        self._ask = ask
         self._tasks: dict[str, set[asyncio.Task]] = {}
         # Bumped by forget(): an extraction that started before a delete must not save after it.
         self._generation: dict[str, int] = {}
@@ -129,26 +132,12 @@ class MemoryWriter:
             logger.warning(f"[memory] extraction failed: {e}")
 
     async def _call_model(self, user_text: str, assistant_text: str) -> dict | None:
-        """One Muse Spark call; the parsed {"facts", "summary"} object, or None when the call failed."""
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=40)) as http:
-            async with http.post(
-                f"{self._base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"},
-                json={
-                    "model": self._model,
-                    "temperature": 0,
-                    "reasoning_effort": "low",
-                    "messages": [
-                        {"role": "system", "content": _EXTRACT_PROMPT},
-                        {"role": "user", "content": f"CUSTOMER SAID: {user_text}\nADVISOR REPLIED: {assistant_text}"},
-                    ],
-                },
-            ) as res:
-                if res.status != 200:
-                    logger.warning(f"[memory] HTTP {res.status}: {(await res.text())[:200]}")
-                    return None
-                data = await res.json()
-        raw = (data.get("choices") or [{}])[0].get("message", {}).get("content", "") or ""
+        """One model call; the parsed {"facts", "summary"} object, or None when the call failed."""
+        try:
+            raw = await self._ask(_EXTRACT_PROMPT, f"CUSTOMER SAID: {user_text}\nADVISOR REPLIED: {assistant_text}", json=True)
+        except Exception as e:
+            logger.warning(f"[memory] model call failed: {type(e).__name__}: {str(e)[:200]}")
+            return None
         cleaned = re.sub(r"```(?:json)?", "", raw, flags=re.I).replace("```", "").strip()
         s, e = cleaned.find("{"), cleaned.rfind("}")
         return json.loads(cleaned[s : e + 1]) if s >= 0 and e > s else {}

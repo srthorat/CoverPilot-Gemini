@@ -27,7 +27,7 @@ export function modelLabel(id: string | null | undefined): string {
   return id;
 }
 
-export type ModelRole = 'agent' | 'guardian' | 'judge' | 'vision' | 'image' | 'asr' | 'tts';
+export type ModelRole = 'agent' | 'guardian' | 'judge' | 'vision' | 'reader' | 'image' | 'asr' | 'tts';
 
 const ROLE_LABELS: Record<'meta' | 'vertex', Record<ModelRole, string>> = {
   meta: {
@@ -35,6 +35,7 @@ const ROLE_LABELS: Record<'meta' | 'vertex', Record<ModelRole, string>> = {
     guardian: 'Muse Spark Open',
     judge: 'Muse Wonder',
     vision: 'SAM 3.1',
+    reader: 'Muse Spark',
     image: 'Muse Image',
     asr: 'Muse Voice Transcribe',
     tts: 'Google Cloud TTS',
@@ -44,6 +45,7 @@ const ROLE_LABELS: Record<'meta' | 'vertex', Record<ModelRole, string>> = {
     guardian: 'Gemini 3.6 Flash',
     judge: 'Gemini 3.6 Flash',
     vision: 'Gemini 3.5 Flash-Lite',
+    reader: 'Gemini 3.5 Flash-Lite',
     image: 'Gemini 3.1 Flash Image',
     asr: 'Gemini 3.8 Live',
     tts: 'Gemini 3.8 Live',
@@ -59,3 +61,35 @@ export function roleLabel(role: ModelRole): string {
 export function runtimeStrip(): string {
   return MODEL_PROVIDER_PUBLIC === 'vertex' ? 'Gemini 3.8 Live · Gemini 3.5 Flash-Lite · Gemini 3.6 Flash · Gemini 3.1 Flash Image' : 'Muse Spark · Muse Spark Open · Muse Voice Transcribe · Muse Wonder · SAM 3.1 · Muse Image';
 }
+
+export type Provider = 'meta' | 'vertex';
+
+/** Fixed wording that names the provider. Each entry has the Meta build's text and the Vertex build's text. */
+const WORDING = {
+  providerName: { meta: 'Meta Model API', vertex: 'Vertex AI' },
+  errorNote: { meta: 'Meta API, no fallback', vertex: 'Vertex AI, no fallback' },
+  errorPrefix: { meta: 'Meta API error (no fallback configured)', vertex: 'Vertex AI error (no fallback configured)' },
+  buildTag: {
+    meta: 'Built during the Meta Global AI Developer Hackathon · sample documents · fictional insurer',
+    vertex: 'Google Vertex AI line (Gemini 3.x) · sample documents · fictional insurer',
+  },
+  runtimeTitle: { meta: 'Shared Meta-powered agent runtime', vertex: 'Shared Gemini agent runtime on Vertex AI' },
+  architectureTitle: { meta: 'Meta AI Multimodal Co-Browsing Architecture', vertex: 'Gemini Multimodal Co-Browsing Architecture' },
+  liveVoiceButton: { meta: 'Start Live Voice (Meta ASR)', vertex: 'Start Live Voice (Gemini Live)' },
+  shieldTitle: {
+    meta: 'Meta SAM 3 Real-time Video Privacy Filter (Blinds Aadhaar/PAN)',
+    vertex: 'Real-time video privacy filter, Gemini 3.5 Flash-Lite locator (blinds Aadhaar/PAN)',
+  },
+  locatorModels: { meta: "Meta's locator models", vertex: 'the Gemini locator model' },
+  siteDescriptionTail: { meta: 'built on the Meta Model API.', vertex: 'built on Gemini models on Google Vertex AI.' },
+} as const;
+
+export type WordingKey = keyof typeof WORDING;
+
+/** The text for a provider-specific phrase, for the given provider (tests) or this build's provider. */
+export function wording(key: WordingKey, provider: Provider = MODEL_PROVIDER_PUBLIC): string {
+  return WORDING[key][provider];
+}
+
+/** Matches an agent error line from either provider, for filters that hide system lines from transcripts. */
+export const PROVIDER_ERROR_LINE = /^(Meta API|Vertex AI) error/;

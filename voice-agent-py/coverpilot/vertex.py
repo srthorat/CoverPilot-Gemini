@@ -613,6 +613,26 @@ async def judge_client(settings: Any) -> Any:
     return _judge_client
 
 
+def vertex_text_call(settings: Any, *, timeout_s: float = 30.0) -> Any:
+    """Memory extraction and case notes on the flash model (the same shape the Meta path gets from Muse Spark).
+    Shares the process-wide client with the judge; see judge_client."""
+
+    async def ask(system: str, user: str, *, json: bool = False) -> str:
+        from google.genai import types
+
+        client = await judge_client(settings)
+        config = types.GenerateContentConfig(
+            system_instruction=system,
+            temperature=0,
+            response_mime_type="application/json" if json else "text/plain",
+            thinking_config=types.ThinkingConfig(thinking_budget=int(getattr(settings, "vertex_thinking_budget", 0) or 0)),
+        )
+        response = await asyncio.wait_for(client.aio.models.generate_content(model=settings.vertex_model_flash, contents=user, config=config), timeout=timeout_s)
+        return (response.text or "").strip()
+
+    return ask
+
+
 async def prepare_live_credentials(settings: Any) -> Any:
     """Service-account credentials for the Live service, loaded once per process and refreshed off the event loop.
     Pipecat's Vertex service refreshes its token synchronously in __init__ (an HTTPS round trip of about a second),
@@ -650,6 +670,15 @@ async def cut_live_reply(llm: Any) -> None:
         await session.send_client_content(turn_complete=True)
     except Exception as e:  # the session may be closing; the guard has already ended the turn locally
         logger.warning(f"[live] could not cut the running reply: {type(e).__name__}: {e}")
+
+
+async def reset_live_response(llm: Any) -> None:
+    """Pipecat marks the Live service 'responding' at the first audio of a reply and clears it only on turn_complete or
+    an interruption. A reply that ended without either leaves the flag set, and the next reply then gets no
+    LLMFullResponseStartFrame. The turn guard calls this when it ends such a reply."""
+    setter = getattr(llm, "_set_bot_is_responding", None)
+    if setter is not None and getattr(llm, "_bot_is_responding", False):
+        await setter(False)
 
 
 def live_credentials() -> Any:

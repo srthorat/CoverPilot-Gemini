@@ -21,8 +21,9 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-import aiohttp
 from loguru import logger
+
+from .textcall import TextCall, meta_text_call
 
 _CASES_PATH = Path(__file__).resolve().parent.parent / "data" / "cases.jsonl"
 
@@ -113,27 +114,14 @@ def build_case(
     }
 
 
-async def summarize(question: str, reply: str, *, api_key: str, base_url: str, model: str) -> tuple[str | None, str | None]:
-    """Three factual lines from Muse Spark, or the error. No canned text is ever substituted."""
+async def summarize(question: str, reply: str, *, ask: TextCall | None = None, api_key: str | None = None, base_url: str | None = None, model: str | None = None) -> tuple[str | None, str | None]:
+    """Three factual lines from the text model, or the error. No canned text is ever substituted."""
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as http:
-            async with http.post(
-                f"{base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={
-                    "model": model,
-                    "temperature": 0,
-                    "reasoning_effort": "minimal",
-                    "messages": [
-                        {"role": "system", "content": _SUMMARY_PROMPT},
-                        {"role": "user", "content": f"CUSTOMER QUESTION: {mask_text(question)}\nADVISOR REPLY: {mask_text(reply)}"},
-                    ],
-                },
-            ) as res:
-                if res.status != 200:
-                    return None, f"Meta API request failed (HTTP {res.status})"
-                data = await res.json()
-        text = ((data.get("choices") or [{}])[0].get("message", {}).get("content", "") or "").strip()
+        if ask is None:
+            if not (api_key and base_url and model):
+                return None, "no text model configured for case notes"
+            ask = meta_text_call(api_key=api_key, base_url=base_url, model=model, reasoning_effort="minimal", timeout_s=20.0)
+        text = (await ask(_SUMMARY_PROMPT, f"CUSTOMER QUESTION: {mask_text(question)}\nADVISOR REPLY: {mask_text(reply)}")).strip()
         return (text or None), (None if text else "empty summary")
     except Exception as e:  # the case is still recorded; the note is marked unavailable
         return None, str(e)

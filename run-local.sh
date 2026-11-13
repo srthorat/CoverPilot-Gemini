@@ -24,6 +24,10 @@ trap cleanup EXIT INT TERM
 ( cd voice-agent-py && exec "$PWD/.venv/bin/python" bot.py -t webrtc --host 0.0.0.0 --port "$AGENT_PORT" \
     --allowed-origins "http://localhost:$APP_PORT" "http://127.0.0.1:$APP_PORT" ) &
 
+# The browser labels its captions from NEXT_PUBLIC_MODEL_PROVIDER (read when the web server starts); follow MODEL_PROVIDER
+# unless it is set explicitly, so a Vertex run never shows Meta model names.
+export NEXT_PUBLIC_MODEL_PROVIDER="${NEXT_PUBLIC_MODEL_PROVIDER:-${MODEL_PROVIDER:-}}"
+
 ( cd omni_browse && PORT="$APP_PORT" VOICE_AGENT_URL="http://127.0.0.1:$AGENT_PORT" exec node server.mjs ) &
 
 echo "CoverPilot: app http://localhost:$APP_PORT   voice agent http://localhost:$AGENT_PORT"

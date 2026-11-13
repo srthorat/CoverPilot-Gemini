@@ -33,6 +33,8 @@ export interface ChatOptions {
   reasoningEffort?: ReasoningEffort;
   signal?: AbortSignal;
   maxTokens?: number;
+  /** What the call is for; a provider may pick a different model for it (Vertex: VERTEX_MODEL_LOCATE for 'locate'). */
+  purpose?: 'locate';
 }
 
 export type Usage = { promptTokens: number | null; completionTokens: number | null };

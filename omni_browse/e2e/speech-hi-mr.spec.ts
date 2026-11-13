@@ -12,6 +12,16 @@ import { devanagariShare, checkReplyLanguage, type IndicLang } from '../src/lib/
 // Run on its own: SPEECH_TAG=after npx playwright test e2e/speech-hi-mr.spec.ts   (Chromium only; 5 questions each).
 
 const BASE = process.env.BASE_URL || 'http://localhost:3000';
+// Which provider the stack under test runs (MODEL_PROVIDER in .env.local, or the environment); decides the transcript script gate.
+const PROVIDER = (() => {
+  if (process.env.MODEL_PROVIDER) return process.env.MODEL_PROVIDER.trim().toLowerCase();
+  try {
+    const all = [...fs.readFileSync(path.resolve(__dirname, '../.env.local'), 'utf8').matchAll(/^MODEL_PROVIDER=(\S+)/gm)];
+    return (all.at(-1)?.[1] || 'meta').trim().toLowerCase(); // the last line wins, as dotenv reads it
+  } catch {
+    return 'meta';
+  }
+})();
 const TAG = process.env.SPEECH_TAG || 'run';
 const COUNT = Number(process.env.SPEECH_COUNT || 5);
 const OUT = process.env.SPEECH_RESULTS || path.join(os.tmpdir(), `speech-results-${TAG}.json`);
@@ -182,8 +192,10 @@ for (const lang of ['hi', 'mr'] as const) {
       }
       expect(row.heard, 'the recogniser heard nothing').toBeTruthy();
       // The recogniser's accuracy is reported, not gated (it varies between runs on the same audio, and sometimes writes a
-      // Latin word); what must hold is that something Devanagari was heard and that the reply is in the right language.
-      expect(row.heardScriptShare ?? 0, 'what was heard is mostly Devanagari').toBeGreaterThanOrEqual(0.4);
+      // Latin word); what must hold is that something was heard and that the reply is in the right language. Muse Voice
+      // Transcribe writes Devanagari; Gemini Live's input transcription often romanises Hindi ("grace period kitna hota
+      // hai"), so the script gate applies to the Meta path only and the share is reported for both.
+      if (PROVIDER !== 'vertex') expect(row.heardScriptShare ?? 0, 'what was heard is mostly Devanagari').toBeGreaterThanOrEqual(0.4);
       expect(row.replyOk, `reply language: ${row.replyWhy}`).toBe(true);
     });
   }

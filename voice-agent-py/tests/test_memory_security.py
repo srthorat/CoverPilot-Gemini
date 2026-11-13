@@ -1,6 +1,7 @@
 """Customer memory: only an unguessable id may load it, and Forget me must really forget."""
 
 import asyncio
+from pathlib import Path
 import uuid
 
 from bot import load_customer_memory
@@ -82,3 +83,55 @@ def test_an_extraction_from_before_the_delete_cannot_save_after_it(tmp_path):
         assert store.load(cid)["facts"] == ["declared a heart condition"] and len(called) == 1
 
     asyncio.run(main())
+
+
+def test_memory_writer_extracts_through_the_given_text_call(tmp_path):
+    async def main():
+        store = MemoryStore(tmp_path / "m.sqlite")
+        asked = []
+
+        async def ask(system, user, *, json=False):
+            asked.append((system, user, json))
+            return '```json\n{"facts": ["name is Priya"], "summary": "asked about riders"}\n```'
+
+        writer = MemoryWriter(store, ask=ask)
+        cid = uuid.uuid4().hex
+        saved = []
+
+        async def on_saved(added, facts, summary):
+            saved.append((added, facts, summary))
+
+        writer.schedule(cid, "my name is Priya", "noted", on_saved)
+        await asyncio.sleep(0.1)
+        assert store.load(cid)["facts"] == ["name is Priya"] and saved == [(1, ["name is Priya"], "asked about riders")]
+        assert asked[0][2] is True and "CUSTOMER SAID: my name is Priya" in asked[0][1]
+
+    asyncio.run(main())
+
+
+def test_memory_writer_treats_a_failed_text_call_as_nothing_to_save(tmp_path):
+    async def main():
+        store = MemoryStore(tmp_path / "m.sqlite")
+
+        async def ask(system, user, *, json=False):
+            raise RuntimeError("Meta API request failed (HTTP 500)")
+
+        writer = MemoryWriter(store, ask=ask)
+        cid = uuid.uuid4().hex
+        called = []
+
+        async def on_saved(*a):
+            called.append(a)
+
+        writer.schedule(cid, "hello", "hi", on_saved)
+        await asyncio.sleep(0.1)
+        assert store.load(cid)["facts"] == [] and called == []
+
+    asyncio.run(main())
+
+
+def test_memory_writer_needs_a_model():
+    import pytest
+
+    with pytest.raises(ValueError):
+        MemoryWriter(MemoryStore(Path(__import__("tempfile").mkdtemp()) / "m.sqlite"))

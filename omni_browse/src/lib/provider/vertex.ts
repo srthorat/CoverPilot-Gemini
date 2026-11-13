@@ -20,6 +20,9 @@ export interface VertexEnv {
   /** Thinking tokens per text call; 0 (the default) turns thinking off, which is fastest and gives cleaner JSON. */
   thinkingBudget: number;
   flashModel: string;
+  /** The model that locates ID numbers on blurred cards (VERTEX_MODEL_LOCATE, the locate-ids route only; the photo,
+   *  signature and QR finder stays on the flash model). Defaults to the flash model. */
+  locateModel: string;
   judgeModel: string;
   imageModel: string;
   liveModel: string;
@@ -34,6 +37,7 @@ export function vertexEnv(): VertexEnv {
     location: (process.env.GOOGLE_CLOUD_LOCATION || 'global').trim(),
     thinkingBudget: Math.max(0, parseInt(process.env.VERTEX_THINKING_BUDGET || '0', 10) || 0),
     flashModel: (process.env.VERTEX_MODEL_FLASH || 'gemini-3.5-flash-lite').trim(),
+    locateModel: (process.env.VERTEX_MODEL_LOCATE || process.env.VERTEX_MODEL_FLASH || 'gemini-3.5-flash-lite').trim(),
     judgeModel: (process.env.VERTEX_MODEL_JUDGE || 'gemini-3.6-flash').trim(),
     imageModel: (process.env.VERTEX_MODEL_IMAGE || 'gemini-3.1-flash-image').trim(),
     liveModel: (process.env.VERTEX_MODEL_LIVE || 'gemini-3.8-live').trim(),
@@ -145,6 +149,21 @@ export function imageSize(dataUrl: string): { width: number; height: number } | 
 
 const MIN_CONFIDENCE = 0.4;
 
+/** Boxes from a locate call as fractions 0..1. Gemini's native box scale is 0..1000 and the model often answers on it
+ *  even when asked for fractions, sometimes for only two of the four edges; any edge above 1 is taken as 0..1000. */
+export function normaliseLocateBoxes<T>(data: T): T {
+  if (!data || typeof data !== 'object') return data;
+  const out: Record<string, unknown> = { ...(data as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(out)) {
+    if (!v || typeof v !== 'object') continue;
+    const b = v as Record<string, unknown>;
+    if (['left', 'top', 'right', 'bottom'].every((e) => typeof b[e] === 'number')) {
+      out[k] = Object.fromEntries(['left', 'top', 'right', 'bottom'].map((e) => [e, (b[e] as number) > 1 ? (b[e] as number) / 1000 : (b[e] as number)]));
+    }
+  }
+  return out as T;
+}
+
 /** Gemini's box_2d is [ymin, xmin, ymax, xmax] normalised to 0..1000; convert to pixel boxes of the sent image. */
 export function boxesToItems(raw: unknown, width: number, height: number): { items: LocatedItem[]; found: number; best: number | null } {
   const list: unknown[] = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? (Object.values(raw as Record<string, unknown>).find(Array.isArray) as unknown[]) ?? [] : [];
@@ -193,8 +212,9 @@ export function createVertexProvider(client: () => VertexClient = defaultClient)
 
     async jsonFromText(messages, opts = {}) {
       const env = vertexEnv();
+      const model = opts.purpose === 'locate' ? env.locateModel : env.flashModel;
       const r = await generate(
-        env.flashModel,
+        model,
         messages,
         {
           responseMimeType: 'application/json',
@@ -208,7 +228,8 @@ export function createVertexProvider(client: () => VertexClient = defaultClient)
       const raw = r.text ?? '';
       const body = extractJsonObject(raw);
       if (body === null) throw new VertexApiError(502, `Model did not return JSON: ${raw}`);
-      return { data: JSON.parse(body), raw, usage: r.usageMetadata, model: r.modelVersion || env.flashModel };
+      const data = opts.purpose === 'locate' ? normaliseLocateBoxes(JSON.parse(body)) : JSON.parse(body);
+      return { data, raw, usage: r.usageMetadata, model: r.modelVersion || model };
     },
 
     async *streamText(messages, opts = {}) {

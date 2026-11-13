@@ -55,3 +55,7 @@ omni_browse/playwright-report/
 support/private/*.pdf
 # Private task list; the public export never contains it.
 /todo.md
+
+# generated test cards and shield results (rebuilt by support/tools/id-cards/build.mjs)
+support/tools/id-cards/out/
+support/tools/id-cards/results/

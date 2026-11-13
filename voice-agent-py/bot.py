@@ -47,6 +47,7 @@ from pipecat.pipeline.service_switcher import ManuallySwitchServiceFrame
 from pipecat.pipeline.task import PipelineParams, PipelineTask
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.turns.user_turn_strategies import ExternalUserTurnStrategies
 from pipecat.processors.aggregators.llm_response_universal import (
     LLMContextAggregatorPair,
     LLMUserAggregatorParams,
@@ -67,6 +68,7 @@ from coverpilot.google_tts import GoogleRestTTSService
 from coverpilot.knowledge import Chunk, KnowledgeBase
 from coverpilot.logsafe import debug_transcripts, install_log_patcher, safe_keys
 from coverpilot.memory import MemoryStore, MemoryWriter, customer_ref, valid_customer_id
+from coverpilot.textcall import meta_text_call
 from coverpilot.meta_stt import MetaRealtimeSTTService
 from coverpilot.mms_tts import MetaMmsTTSService
 from coverpilot.modes import plan_mode_switch
@@ -92,6 +94,8 @@ from coverpilot.session import (
 )
 from coverpilot.vertex import (
     cut_live_reply,
+    reset_live_response,
+    vertex_text_call,
     prepare_live_credentials,
     VertexToolHandlers,
     VertexTurnTracker,
@@ -169,18 +173,30 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
     # ends the turn and raises the interruption. No local Silero VAD on this path (it would only second-guess the server).
     aggregators = LLMContextAggregatorPair(
         context,
-        user_params=LLMUserAggregatorParams(empty_user_turn=None),
+        # Turn detection is Gemini Live's; without this pipecat's default strategies load a Smart Turn ONNX model
+        # for every session (0.3 s on the event loop, two inference sessions kept alive) and never use it.
+        user_params=LLMUserAggregatorParams(empty_user_turn=None, user_turn_strategies=ExternalUserTurnStrategies()),
     )
     verifier = WonderVerifier(session, settings)
     session.llm_model = settings.vertex_model_live
-    session.memory_writer = None  # memory extraction is a Meta Spark call; not wired on Vertex yet
+    # Memory extraction and the underwriter case note run on the flash model, as the Meta path runs them on Spark.
+    ask = vertex_text_call(settings)
+    memory_writer = MemoryWriter(MEMORY, ask=ask)
+    session.memory_writer = memory_writer
+
+    async def on_turn_complete(spoken: str):
+        async def on_saved(added, facts, summary):
+            session.memory_text = MemoryStore.render(MEMORY.load(session.customer_id)) if session.customer_id else ""
+            await actions.push_frame(RTVIServerMessageFrame(data={"type": "memory_updated", "added": added, "facts": facts, "summary": summary}))
+
+        memory_writer.schedule(session.customer_id, session.last_user_text, spoken, on_saved)
 
     case_tasks: set[asyncio.Task] = set()
 
     async def open_case(reason: str, spoken: str):
         question, screen, kb_chunks, lang = session.last_user_text, dict(session.screen_state or {}), list(session.last_kb_chunks), session.lang
-        # The case summary is a Meta Spark call on the Meta path; on Vertex the case carries the turn without a model summary.
-        case = cases.build_case(reason=reason, language=lang, question=question, reply=spoken, screen=screen, kb_chunks=kb_chunks, summary=None, summary_error="not summarised on this provider")
+        summary, summary_error = await cases.summarize(question, spoken, ask=ask)
+        case = cases.build_case(reason=reason, language=lang, question=question, reply=spoken, screen=screen, kb_chunks=kb_chunks, summary=summary, summary_error=summary_error)
         cases.store_case(case)
         await actions.push_frame(RTVIServerMessageFrame(data={"type": "case_created", "case": case}))
 
@@ -193,7 +209,7 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
     # the text protocol anyway; such an action goes through the same role and step gate as the tools, then the judge.
     handlers = VertexToolHandlers(session, kbs={"cobrowse": KNOWLEDGE, "guardian": KNOWLEDGE_GUARDIAN}, on_action=verifier.verify, on_escalate=on_escalate)
     actions = ActionMarkerFilter(
-        session, strict_language=False, append_text_to_context=False, gate=handlers.gate_text_action, on_action=verifier.verify, on_escalate=on_escalate
+        session, strict_language=False, append_text_to_context=False, gate=handlers.gate_text_action, on_action=verifier.verify, on_turn_complete=on_turn_complete, on_escalate=on_escalate
     )
     handlers.register(llm)
     tracker = VertexTurnTracker(session)
@@ -262,7 +278,7 @@ def build_processors(settings: Settings, session: SessionState, *, sample_rate_i
         ),
     )
     verifier = WonderVerifier(session, settings)
-    memory_writer = MemoryWriter(MEMORY, api_key=settings.meta_api_key, base_url=settings.meta_base_url, model=settings.spark_model)
+    memory_writer = MemoryWriter(MEMORY, ask=meta_text_call(api_key=settings.meta_api_key, base_url=settings.meta_base_url, model=settings.spark_model, reasoning_effort="low"))
     session.memory_writer = memory_writer
 
     async def on_turn_complete(spoken: str):
@@ -276,7 +292,7 @@ def build_processors(settings: Settings, session: SessionState, *, sample_rate_i
 
     async def open_case(reason: str, spoken: str):
         question, screen, kb_chunks, lang = session.last_user_text, dict(session.screen_state or {}), list(session.last_kb_chunks), session.lang
-        summary, summary_error = await cases.summarize(question, spoken, api_key=settings.meta_api_key, base_url=settings.meta_base_url, model=settings.spark_model)
+        summary, summary_error = await cases.summarize(question, spoken, ask=meta_text_call(api_key=settings.meta_api_key, base_url=settings.meta_base_url, model=settings.spark_model, reasoning_effort="minimal", timeout_s=20.0))
         case = cases.build_case(
             reason=reason, language=lang, question=question, reply=spoken, screen=screen,
             kb_chunks=kb_chunks, summary=summary, summary_error=summary_error,
@@ -355,7 +371,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
 
     # None entries (stt, tts and ack on Vertex) are simply left out of the pipeline.
     # Ends a Live reply whose audio stopped without turn_complete, and cuts one that runs past the time limit.
-    guard = LiveTurnGuard(on_runaway=lambda: cut_live_reply(llm)) if vertex else None
+    guard = LiveTurnGuard(on_runaway=lambda: cut_live_reply(llm), on_release=lambda: reset_live_response(llm)) if vertex else None
     stages = [transport.input(), rtvi, stt, aggregators.user(), injector, ack, llm, guard, actions, verifier, tts, transport.output(), aggregators.assistant()]
     pipeline = Pipeline([p for p in stages if p is not None])
     task = PipelineTask(
@@ -379,7 +395,12 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
         # The first draft was in the wrong language: run the same customer turn once more (see ScreenStateInjector).
         await task.queue_frames([LLMMessagesAppendFrame(messages=[], run_llm=True)])
 
-    actions._on_language_retry = ask_again_in_language
+    async def say_again_in_language():
+        # Vertex: the answer was already spoken; ask the Live model to repeat it in the customer's language.
+        name = {"hi": "Hindi", "mr": "Marathi"}.get(session.reply_lang or session.lang, "English")
+        await send_to_model(say_note(f"Your last answer was not in {name}. Say that answer again, in {name} only."))
+
+    actions._on_language_retry = say_again_in_language if vertex else ask_again_in_language
 
     async def send_to_model(frame) -> None:
         """Hand an appended user message (typed text, an application note) to the model. Meta: through the pipeline.
@@ -527,7 +548,14 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                         await send_to_model(LLMMessagesAppendFrame(messages=[{"role": "user", "content": text}], run_llm=True))
             elif kind == "speak":
                 text = str(data.get("text") or "").strip()
-                if text and late_greeting(data, session):
+                if text and data.get("greeting") and vertex and not late_greeting(data, session):
+                    # A spoken question can be in flight when the welcome arrives (its transcript lands a few tens of
+                    # milliseconds later); a short wait lets that show before deciding whether the welcome is late.
+                    await asyncio.sleep(0.75)
+                responding = vertex and bool(getattr(llm, "_bot_is_responding", False))
+                if text and (late_greeting(data, session) or (data.get("greeting") and ((guard is not None and guard.speaking) or responding))):
+                    # Late by the turn list, or the bot is already answering a spoken question whose transcript has
+                    # not arrived yet: a welcome on top of an answer is never wanted.
                     logger.info("[speak] greeting dropped: the customer already asked something in this session")
                 elif text:
                     await speak(text)
@@ -740,4 +768,17 @@ if __name__ == "__main__":
 
     # coverpilot.config has already loaded .env and ../omni_browse/.env.local.
     os.environ.setdefault("PIPECAT_ICE_SERVERS", _default_ice_servers())
+
+    # A dead peer's UDP sockets can take a second each to close in the kernel (content filters on macOS); on the asyncio
+    # loop that close is handed to a thread so no other session stalls. See coverpilot/netclose.py.
+    import uvicorn
+
+    from coverpilot.netclose import event_loop_name, install_offloop_socket_close
+
+    _loop_name = event_loop_name()
+    if _loop_name == "asyncio":
+        install_offloop_socket_close()
+    _uvicorn_run = uvicorn.run
+    uvicorn.run = lambda *a, **kw: _uvicorn_run(*a, **{**kw, "loop": _loop_name})
+    logger.info(f"[net] event loop: {_loop_name}; socket close off the loop: {_loop_name == 'asyncio'}")
     main()

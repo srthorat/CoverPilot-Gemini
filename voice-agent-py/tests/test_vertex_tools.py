@@ -490,6 +490,7 @@ def test_live_turn_guard_ends_a_reply_whose_audio_stopped_without_turn_complete(
 
     guard, names = asyncio.run(run(stop_arrives=False))
     assert names.count("TTSStoppedFrame") == 1 and guard.released == 1
+    assert names.index("TTSStoppedFrame") < names.index("LLMFullResponseEndFrame")  # the pair pipecat sends on turn_complete
     guard, names = asyncio.run(run(stop_arrives=True))
     assert names.count("TTSStoppedFrame") == 1 and guard.released == 0
 
@@ -525,3 +526,26 @@ def test_live_turn_guard_cuts_a_reply_that_runs_past_the_time_limit():
 
     cuts, out = asyncio.run(run())
     assert cuts == [1] and out.count("TTSStoppedFrame") == 1
+
+
+def test_vertex_text_call_asks_the_flash_model_with_the_judge_client(monkeypatch):
+    import coverpilot.vertex as vertex
+
+    calls = []
+
+    class FakeModels:
+        async def generate_content(self, *, model, contents, config):
+            calls.append((model, contents, config))
+            return SimpleNamespace(text='{"facts": [], "summary": "s"}')
+
+    fake_client = SimpleNamespace(aio=SimpleNamespace(models=FakeModels()))
+    monkeypatch.setattr(vertex, "_judge_client", fake_client)
+    settings = SimpleNamespace(google_project="p", google_location="global", vertex_model_flash="gemini-3.5-flash-lite", vertex_thinking_budget=0)
+    ask = vertex.vertex_text_call(settings)
+    out = asyncio.run(ask("SYSTEM", "USER", json=True))
+    assert out == '{"facts": [], "summary": "s"}'
+    model, contents, config = calls[0]
+    assert model == "gemini-3.5-flash-lite" and contents == "USER"
+    assert config.system_instruction == "SYSTEM" and config.response_mime_type == "application/json" and config.temperature == 0
+    asyncio.run(ask("S", "U"))
+    assert calls[1][2].response_mime_type == "text/plain"

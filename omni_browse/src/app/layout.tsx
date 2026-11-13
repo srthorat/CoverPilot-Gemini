@@ -1,12 +1,13 @@
 import type { Metadata } from 'next';
 import { Inter } from 'next/font/google';
 import './globals.css';
+import { wording } from '@/lib/model-labels';
 
 const inter = Inter({ subsets: ['latin', 'latin-ext'], variable: '--font-inter', display: 'swap' });
 
 export const metadata: Metadata = {
   title: 'CoverPilot | NexaSure proposal assistant',
-  description: 'Voice co-browsing assistant for the NexaSure Flexi Shield proposal (NexaSure is a fictional AI-first digital insurance company), built on the Meta Model API.',
+  description: 'Voice co-browsing assistant for the NexaSure Flexi Shield proposal (NexaSure is a fictional AI-first digital insurance company), ' + wording('siteDescriptionTail'),
 };
 
 export default function RootLayout({

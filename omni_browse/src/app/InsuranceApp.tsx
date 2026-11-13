@@ -2,7 +2,7 @@
 
 import { blurCopy } from '@/lib/kyc-blur';
 import { ALLOW_OWN_FILES, MODEL_PROVIDER_PUBLIC } from '@/lib/flags';
-import { modelLabel, roleLabel, runtimeStrip } from '@/lib/model-labels';
+import { PROVIDER_ERROR_LINE, modelLabel, roleLabel, runtimeStrip, wording } from '@/lib/model-labels';
 import { decryptDraft, encryptDraft, generateResumeKey, normalizeResumeKey, storedAuth, storeAuth, VaultKeyError } from '@/lib/vault';
 import { extractPolicyPages, type PolicyPage } from '@/lib/pdf-text';
 import { GuardianView, type GuardianReviewState } from '@/components/GuardianView';
@@ -858,7 +858,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   // so a resume after an idle pause or a dropped connection keeps its context.
   const recentTurns = () => {
     const turns = chatRef.current
-      .filter((m) => m.text && !/^(Live session|Welcome to NexaSure|Meta API error|Voice agent)/.test(m.text))
+      .filter((m) => m.text && !/^(Live session|Welcome to NexaSure|Voice agent)/.test(m.text) && !PROVIDER_ERROR_LINE.test(m.text))
       .slice(-12)
       .map((m) => ({ role: m.sender, text: m.text.slice(0, 400) }));
     return turns.some((t) => t.role === 'user') ? turns : [];
@@ -1271,7 +1271,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           {
             sender: 'user',
             text: devRef.current
-              ? ev.source === 'voice' ? `[You • Muse Voice Transcribe]: "${ev.text}"` : `[You]: "${ev.text}"`
+              ? ev.source === 'voice' ? `[You • ${roleLabel('asr')}]: "${ev.text}"` : `[You]: "${ev.text}"`
               : `${ev.source === 'voice' ? '' : ''} You: "${ev.text}"`,
             time: stampNow(),
           },
@@ -2098,7 +2098,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       }
     } catch (e: any) {
       setKycRedaction((prev) => prev && { ...prev, status: `Failed: ${e?.message || e}` });
-      setChatMessages((prev) => [...prev, { sender: 'agent', text: e instanceof ShieldRefusal ? e.message : `Income proof OCR failed (Meta API, no fallback): ${e?.message || e}`, time: stampNow() }]);
+      setChatMessages((prev) => [...prev, { sender: 'agent', text: e instanceof ShieldRefusal ? e.message : `Income proof OCR failed (${wording('errorNote')}): ${e?.message || e}`, time: stampNow() }]);
     }
   };
 
@@ -2147,7 +2147,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         body: JSON.stringify({ documentType: type, blurredDataUrls: (type === 'aadhaar' ? [48, 50, 54] : [70, 80, 90]).map((width) => blurForLocating(img, width)) }),
       });
       const sam = await samRes.json();
-      if (!samRes.ok || !Array.isArray(sam.regions)) throw new Error(sam.error || `SAM HTTP ${samRes.status}`);
+      if (!samRes.ok || !Array.isArray(sam.regions)) throw new Error(sam.error || `Locator HTTP ${samRes.status}`);
       recordModel(sam.telemetry?.model, 'photo, signature, QR', sam.telemetry?.totalMs ?? 0);
       const regions: KycRegion[] = [...sam.regions];
       let locateMs: number | null = null;
@@ -2177,7 +2177,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           samMs,
           samCached,
           locateMs,
-          status: 'Pixelated in your browser. Sending redacted image to Muse Spark…',
+          status: `Pixelated in your browser. Sending redacted image to ${roleLabel('reader')}…`,
         }
       );
       const found = regions.map((r) => (r.members > 1 ? `${r.concept} (${r.members} glyphs)` : r.concept)).join(', ');
@@ -2252,7 +2252,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       setKycRedaction((prev) => prev && { ...prev, status: `Failed: ${e?.message || e}` });
       setChatMessages((prev) => [
         ...prev,
-        { sender: 'agent', text: e instanceof ShieldRefusal ? e.message : `KYC pipeline failed (Meta API, no fallback): ${e?.message || e}`, time: stampNow() },
+        { sender: 'agent', text: e instanceof ShieldRefusal ? e.message : `KYC pipeline failed (${wording('errorNote')}): ${e?.message || e}`, time: stampNow() },
       ]);
     }
   };
@@ -2327,7 +2327,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       setAuditCertData(finalPayload);
       setChatMessages((prev) => [...prev, { sender: 'agent', text: devRef.current ? `${roleLabel('judge')} audit narrative added (${data.telemetry?.totalMs} ms): ${data.narrative.summary}` : `Independent audit summary: ${data.narrative.summary}`, time: stampNow() }]);
     } catch (e: any) {
-      setChatMessages((prev) => [...prev, { sender: 'agent', text: `Audit narrative failed (Meta API, no fallback): ${e?.message || e}. Downloading the certificate without it.`, time: stampNow() }]);
+      setChatMessages((prev) => [...prev, { sender: 'agent', text: `Audit narrative failed (${wording('errorNote')}): ${e?.message || e}. Downloading the certificate without it.`, time: stampNow() }]);
     }
 
     const blob = new Blob([JSON.stringify(finalPayload, null, 2)], { type: 'application/json' });
@@ -2814,7 +2814,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             ...prev,
             {
               sender: 'agent',
-              text: '[SCREEN CONTROL ACTION]: OmniCB Agent focused the Full Legal Name field. Verified SAM 3 client-side video redaction on Aadhaar & PAN.',
+              text: `[SCREEN CONTROL ACTION]: OmniCB Agent focused the Full Legal Name field. Verified ${roleLabel('vision')} client-side video redaction on Aadhaar & PAN.`,
               time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             },
           ]);
@@ -3198,7 +3198,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             <div className="text-center">
               <h1 className="text-xl font-bold text-[#111827]">What would you like to do?</h1>
               <p className="text-sm text-slate-500">One voice assistant, two ways to help. Demo product, not a real insurer.</p>
-              <p className="mt-1 text-xs font-semibold text-[#582be8]" data-testid="hackathon-tag">Built during the Meta Global AI Developer Hackathon · sample documents · fictional insurer</p>
+              <p className="mt-1 text-xs font-semibold text-[#582be8]" data-testid="hackathon-tag">{wording('buildTag')}</p>
             </div>
             {pendingResume && (
               <div className="rounded-xl border border-purple-300 bg-purple-50 px-3 py-2 text-xs text-purple-900 flex flex-wrap items-center gap-2">
@@ -3272,7 +3272,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               </button>
             </div>
             <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-4 text-center text-xs text-slate-500">
-              <div className="font-semibold text-slate-700">Shared Meta-powered agent runtime</div>
+              <div className="font-semibold text-slate-700">{wording('runtimeTitle')}</div>
               {runtimeStrip()}
               <div className="mt-1 text-slate-600">Review → Resolve → Regenerate → Review again</div>
             </div>
@@ -3543,7 +3543,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <span className="text-purple-400 hidden md:inline">|</span>
               <span className="text-[11px] tabular-nums text-purple-200 hidden md:inline">
                 {showDevPanel
-                  ? `Agent ${agentState.toUpperCase()} • ${voiceTelemetry.asrModel || 'muse-voice-transcribe-1.0'} realtime ASR • ${voiceTelemetry.sparkModel || 'muse-spark-1.3'} streaming • ${sessionTts === 'meta-mms' ? 'Meta MMS TTS (experimental)' : 'Google Cloud TTS'} ${voiceTelemetry.ttsVoice ? `(${voiceTelemetry.ttsVoice})` : ''}`
+                  ? `Agent ${agentState.toUpperCase()} • ${modelLabel(voiceTelemetry.asrModel) || roleLabel('asr')} realtime ASR • ${modelLabel(voiceTelemetry.sparkModel) || roleLabel('agent')} streaming • ${sessionTts === 'meta-mms' ? 'Meta MMS TTS (experimental)' : roleLabel('tts')} ${voiceTelemetry.ttsVoice ? `(${voiceTelemetry.ttsVoice})` : ''}`
                   : `Agent ${agentState === 'listening' ? 'listening' : agentState === 'thinking' ? 'thinking' : 'speaking'} • ${isSharingPaused ? 'sharing paused' : 'sharing this form'}`}</span>
             </div>
 
@@ -3578,7 +3578,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/50'
                     : 'bg-red-950/80 text-red-300 border-red-500/50'
                 }`}
-                title="Meta SAM 3 Real-time Video Privacy Filter (Blinds Aadhaar/PAN)"
+                title={wording('shieldTitle')}
               >
                 <span>{privacyShieldActive ? '' : ''}</span>
                 <span>ID privacy shield: {privacyShieldActive ? 'ACTIVE' : 'OFF'}</span>
@@ -3980,8 +3980,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     <span className={kycRedaction.status.startsWith('Warning') || kycRedaction.status.startsWith('Failed') ? 'text-red-600 font-semibold' : 'text-slate-500'}>
                       {kycRedaction.status}
                       {showDevPanel && kycRedaction.samMs !== null ? ` • ${roleLabel('vision')} ${kycRedaction.samMs} ms${kycRedaction.samCached ? '(cached)' : ''}` : ''}
-                      {showDevPanel && kycRedaction.locateMs !== null ? ` • Spark locate ${kycRedaction.locateMs} ms` : ''}
-                      {showDevPanel && kycRedaction.ocrMs !== null ? ` • Spark OCR ${kycRedaction.ocrMs} ms` : ''}
+                      {showDevPanel && kycRedaction.locateMs !== null ? ` • ${roleLabel('reader')} locate ${kycRedaction.locateMs} ms` : ''}
+                      {showDevPanel && kycRedaction.ocrMs !== null ? ` • ${roleLabel('reader')} OCR ${kycRedaction.ocrMs} ms` : ''}
                       {kycRedaction.status === 'Done' ? ' ✓' : ''} {kycPanelOpen ? '▾' : '▸'}</span>
                   </button>
                   {kycPanelOpen && (
@@ -5412,7 +5412,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       {roleLabel('image')} is rendering your policy card…
                     </div>
                   ) : policyCard.status === 'error' ? (
-                    <p className="text-[11px] text-red-700">Policy card failed (Meta API, no fallback): {policyCard.error}</p>
+                    <p className="text-[11px] text-red-700">Policy card failed ({wording('errorNote')}): {policyCard.error}</p>
                   ) : null}
                   <button
                     onClick={handleDownloadAuditCertificate}
@@ -5984,7 +5984,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     ? `${roleLabel('agent')} reasoning…`
                     : isSpeaking
                     ? 'Agent Speaking… (click to interrupt)'
-                    : 'Start Live Voice (Meta ASR)'}</span>
+                    : wording('liveVoiceButton')}</span>
               </button>
 
               {micPermissionError && (
@@ -6044,7 +6044,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <p className="text-[11px] text-red-700/80 tabular-nums leading-tight">
                     ASR {voiceTelemetry.asrModel || '…'}
                     {voiceTelemetry.sparkTtftMs !== null
-                      ? ` • Spark first token ${voiceTelemetry.sparkTtftMs} ms, total ${voiceTelemetry.sparkTotalMs} ms (${voiceTelemetry.reasoningEffort})`
+                      ? ` • ${roleLabel('agent')} first token ${voiceTelemetry.sparkTtftMs} ms, total ${voiceTelemetry.sparkTotalMs} ms (${voiceTelemetry.reasoningEffort})`
                       : ''}
                     {voiceTelemetry.ttsMs !== null ? ` • Google TTS ${voiceTelemetry.ttsMs} ms (${voiceTelemetry.ttsVoice})` : ''}
                   </p>
@@ -6177,7 +6177,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   OB
                 </div>
                 <div>
-                  <h3 className="text-base font-bold">Meta AI Multimodal Co-Browsing Architecture</h3>
+                  <h3 className="text-base font-bold">{wording('architectureTitle')}</h3>
                   <p className="text-xs text-purple-300">Real-Time Screen/Video Feed Perception & Dual-Cursor Pipeline</p>
                 </div>
               </div>
@@ -6259,7 +6259,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   </div>
                   <ul className="list-disc pl-4 space-y-1 text-slate-300 text-[11px] font-sans pt-1">
                     <li><strong>What the model receives:</strong> the form values as JSON, a reduced-size picture of the form (identity-number fields left out), and only the passages that match your question. Aadhaar, PAN and mobile numbers you type are never sent.</li>
-                    <li><strong>Documents:</strong> the original stays in your browser. Only heavily blurred copies, where text cannot be read, go to Meta's locator models; the reader then gets the image with those areas pixelated. Name, date of birth, address and PIN stay readable on that image and do go to Meta.</li>
+                    <li><strong>Documents:</strong> the original stays in your browser. Only heavily blurred copies, where text cannot be read, go to {wording('locatorModels')}; the reader then gets the image with those areas pixelated. Name, date of birth, address and PIN stay readable on that image and do go to Meta.</li>
                     <li><strong>Two agents:</strong> the co-browsing agent fills the application; Integrity Guardian reviews the proposed policy with its own prompt, knowledge base and voice and never changes the application.</li>
                     <li><strong>Your control:</strong> pause sharing or revoke control at any time (ESC); you make the declarations, sign and pay yourself.</li>
                   </ul>
@@ -6630,7 +6630,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           >
             NexaSure · AI-first digital insurance company · Demo product, not a real insurer or offer · Insurance is the subject matter of solicitation
           </span>
-          <span className="shrink-0 text-purple-300">Powered by Meta Model API</span>
+          <span className="shrink-0 text-purple-300">Powered by {wording('providerName')}</span>
         </div>
       </footer>
 

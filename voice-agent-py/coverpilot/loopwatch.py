@@ -7,6 +7,7 @@ loop resumes with the total stall. Nothing here touches the pipeline."""
 from __future__ import annotations
 
 import asyncio
+import faulthandler
 import gc
 import os
 import shutil
@@ -33,11 +34,18 @@ def start_loop_watchdog(threshold_s: float = 0.3) -> None:
     hb_path = os.getenv("DEBUG_LOOP_HEARTBEAT")
     hb_fd = os.open(hb_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644) if hb_path else None
 
+    # DEBUG_LOOP_FAULTHANDLER=<file>: faulthandler's C-level timer dumps every thread's Python stack when the loop
+    # fails to re-arm it within 0.5 s. It needs no GIL, so it shows the frame the loop thread is really stuck in.
+    fh_path = os.getenv("DEBUG_LOOP_FAULTHANDLER")
+    fh_file = open(fh_path, "a") if fh_path else None
+
     async def beat() -> None:
         while True:
             last["t"] = time.monotonic()
             if hb_fd is not None:
                 os.pwrite(hb_fd, f"{time.time():.3f}".ljust(24).encode(), 0)  # an external sampler reads this
+            if fh_file is not None:
+                faulthandler.dump_traceback_later(0.5, repeat=False, file=fh_file)
             await asyncio.sleep(0.05)
 
     loop.create_task(beat())

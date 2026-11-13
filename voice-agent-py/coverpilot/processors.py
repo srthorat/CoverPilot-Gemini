@@ -302,7 +302,13 @@ class ActionMarkerFilter(FrameProcessor):
             await self._release_hold(force=True)
             if not self._strict_language and self._session.reply_lang in ("hi", "mr") and self._spoken.strip():
                 ok, why = check_reply(self._spoken, self._session.reply_lang)
-                if not ok:
+                if not ok and self._on_language_retry is not None and self._session.retries_done < 1:
+                    # The Live model already spoke this answer, so it cannot be dropped; ask it once to say it again in
+                    # the customer's language (bot.py sends the note), the way the Meta path re-runs a wrong draft.
+                    self._session.retries_done += 1
+                    logger.warning(f"[language] answer not in {self._session.reply_lang} ({why}); asking for it again in that language")
+                    await self._on_language_retry()
+                elif not ok:
                     logger.warning(f"[language] answer not in {self._session.reply_lang} ({why}); monitor only on this provider")
             if self._discard:
                 # Wrong language: nothing of this draft was spoken or shown. Close it quietly and ask once more.
@@ -622,9 +628,10 @@ class LiveTurnGuard(FrameProcessor):
     TTSStoppedFrame itself, which releases the transport and the aggregator. A real TTSStoppedFrame arriving later is
     harmless (the transport ignores a stop while not speaking)."""
 
-    def __init__(self, *, silence_s: float = 5.0, max_reply_s: float = 40.0, on_runaway: Callable[[], Awaitable[None]] | None = None, **kwargs: Any) -> None:
+    def __init__(self, *, silence_s: float = 5.0, max_reply_s: float = 40.0, on_runaway: Callable[[], Awaitable[None]] | None = None, on_release: Callable[[], Awaitable[None]] | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._silence_s = silence_s
+        self._on_release = on_release  # resets the Live service's 'responding' flag so the next reply gets a start frame
         self._max_reply_s = max_reply_s
         self._on_runaway = on_runaway
         self._speaking = False
@@ -634,6 +641,11 @@ class LiveTurnGuard(FrameProcessor):
         self._task: asyncio.Task | None = None
         self.released = 0  # how many turns this guard had to end (tests, logs)
         self.cut = 0  # how many replies it asked the model to stop
+
+    @property
+    def speaking(self) -> bool:
+        """True while reply audio is flowing and the turn has not completed (bot.py drops a late greeting on it)."""
+        return self._speaking
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
@@ -667,7 +679,13 @@ class LiveTurnGuard(FrameProcessor):
             self._speaking = False
             self.released += 1
             logger.warning(f"[live] reply audio stopped {self._silence_s:.0f}s ago without turn_complete; ending the bot turn so the next question can go through")
+            # The same pair pipecat pushes on turn_complete. Without the end frame the action filter keeps the dead
+            # reply's state (an action marker there swallowed every later reply's text), and without the service
+            # reset the next reply gets no start frame at all.
+            if self._on_release is not None:
+                await self._on_release()
             await self.push_frame(TTSStoppedFrame())
+            await self.push_frame(LLMFullResponseEndFrame())
 
     async def cleanup(self) -> None:
         if self._task is not None and not self._task.done():

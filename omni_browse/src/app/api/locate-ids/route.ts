@@ -99,7 +99,7 @@ export async function POST(req: NextRequest) {
     let regions: { concept: string; box: Box }[] = [];
     let unconfirmed: string | null = null;
     for (let round = 0; round < 2; round++) {
-      const settled = await Promise.allSettled(variants.map((v) => provider.jsonFromText<Record<string, unknown>>(ask(v), { reasoningEffort: 'low', temperature: 0 })));
+      const settled = await Promise.allSettled(variants.map((v) => provider.jsonFromText<Record<string, unknown>>(ask(v), { reasoningEffort: 'low', temperature: 0, purpose: 'locate' })));
       const answers = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
       if (answers.length < 2) {
         const failure = settled.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;

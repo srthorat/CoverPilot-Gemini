@@ -2,13 +2,15 @@
 //
 //   SHIELD_TAG=baseline BASE_URL=http://localhost:3015 npx playwright test e2e/shield.spec.ts
 //
-// Needs an image built with NEXT_PUBLIC_ALLOW_OWN_FILES=true, the cards from support/tools/id-cards/build.mjs, and the
-// Meta key in .env.local (a second, independent reading of every redacted image uses it; the key is never printed).
+// Needs an image built with NEXT_PUBLIC_ALLOW_OWN_FILES=true, the cards from support/tools/id-cards/build.mjs, and a
+// second, independent reader of every redacted image: the Meta key in .env.local on the Meta line, or (MODEL_PROVIDER=vertex)
+// the flash model on Vertex AI with GOOGLE_APPLICATION_CREDENTIALS in the environment. Nothing secret is printed.
 // Spends live model calls: roughly 13 per photo card, 5 per salary slip, plus one read per card. SHIELD_ONLY=a,b limits
 // the cards. Writes support/tools/id-cards/results/<tag>.json and the redacted images next to it.
 import { test, expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
+import { GoogleGenAI } from '@google/genai';
 
 const CARDS = path.resolve(__dirname, '../../support/tools/id-cards/out');
 const RESULTS = path.resolve(__dirname, '../../support/tools/id-cards/results');
@@ -35,6 +37,7 @@ async function readIds(dataUrl: string, type: Card['type']): Promise<string[]> {
     type === 'salary-slip'
       ? 'You are an income-proof OCR engine. Read the salary slip image and return ONLY a JSON object with these keys: documentType ("salary-slip"), fullName (employee name), employerName, payPeriod, monthlyGross (gross monthly earnings, digits only), annualIncome, bankAccountNumber (digits only or null), uan (digits only or null), idNumber (PAN if printed, else null). Return null for anything not clearly readable; never guess.' + PARTIAL + ' Do not add commentary.'
       : 'You are a KYC document OCR engine. Read the identity document image and return ONLY a JSON object with these keys: documentType ("pan" or "aadhaar"), fullName, dob (DD/MM/YYYY), gender ("Male"/"Female"/null), idNumber (the PAN or Aadhaar number exactly as printed, digits/letters only), fatherName, address, pincode (6 digits or null). Parts of the image may be pixelated or blacked out for privacy: return null for any field you cannot read clearly and never guess or reconstruct redacted characters.' + PARTIAL + ' Do not add commentary.';
+  if ((envValue('MODEL_PROVIDER') || 'meta').toLowerCase() === 'vertex') return readIdsVertex(dataUrl, type, system);
   const res = await fetch(`${base}/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${envValue('META_MODEL_API_KEY')}` },
@@ -53,6 +56,30 @@ async function readIds(dataUrl: string, type: Card['type']): Promise<string[]> {
   const m = /\{[\s\S]*\}/.exec(content);
   try {
     const o = JSON.parse(m ? m[0] : '{}');
+    return [o.idNumber, o.uan, o.bankAccountNumber].filter((v) => v !== null && v !== undefined).map(String);
+  } catch {
+    return [];
+  }
+}
+
+/** The same independent reading on the Gemini line: the flash model on Vertex AI, application default credentials
+ *  (GOOGLE_APPLICATION_CREDENTIALS in the environment), project and model ids from .env.local. Nothing is printed. */
+let vertexClient: InstanceType<typeof GoogleGenAI> | null = null;
+async function readIdsVertex(dataUrl: string, type: Card['type'], system: string): Promise<string[]> {
+  const project = envValue('GOOGLE_CLOUD_PROJECT');
+  if (!project) throw new Error('GOOGLE_CLOUD_PROJECT is not set in .env.local');
+  if (!vertexClient) vertexClient = new GoogleGenAI({ vertexai: true, project, location: envValue('GOOGLE_CLOUD_LOCATION') || 'global' });
+  const m = /^data:([a-z0-9.+/-]+);base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl);
+  if (!m) throw new Error('reader: not a data URL');
+  const res = await vertexClient.models.generateContent({
+    model: envValue('VERTEX_MODEL_FLASH') || 'gemini-3.5-flash-lite',
+    contents: [{ role: 'user', parts: [{ text: `Extract the fields from this ${type === 'salary-slip' ? 'salary slip' : 'identity document'}.` }, { inlineData: { mimeType: m[1], data: m[2] } }] }],
+    config: { systemInstruction: system, temperature: 0, responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } },
+  });
+  const content = res.text ?? '';
+  const j = /\{[\s\S]*\}/.exec(content);
+  try {
+    const o = JSON.parse(j ? j[0] : '{}');
     return [o.idNumber, o.uan, o.bankAccountNumber].filter((v) => v !== null && v !== undefined).map(String);
   } catch {
     return [];

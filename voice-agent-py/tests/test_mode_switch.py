@@ -162,7 +162,7 @@ def test_vertex_apply_role_sets_prompt_tools_and_voice_and_reconnects():
     assert calls == ["reconnect"]
 
 
-def test_vertex_language_monitor_logs_instead_of_reasking():
+def test_vertex_language_monitor_shows_the_answer_and_asks_once_for_it_in_the_right_language():
     # strict_language=False: an English answer to a Hindi turn is spoken and shown, not dropped.
     from pipecat.frames.frames import LLMFullResponseEndFrame, LLMFullResponseStartFrame, LLMTextFrame
 
@@ -197,7 +197,8 @@ def test_vertex_language_monitor_logs_instead_of_reasking():
         asyncio.run(main())
     finally:
         processors.FrameProcessor.process_frame = original
-    assert retried == []
+    # The answer was already spoken, so it is shown as it is, and the model is asked once to say it again in Hindi.
+    assert retried == [1] and session.retries_done == 1
     texts = [fr for fr in out if isinstance(fr, LLMTextFrame)]
     assert texts and texts[0].append_to_context is False  # the Live service owns the context
     assert session.main_started is True

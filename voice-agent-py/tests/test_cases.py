@@ -85,7 +85,9 @@ def test_summary_failure_is_reported_not_replaced(monkeypatch):
         def __init__(self, *a, **k):
             raise RuntimeError("network down")
 
-    monkeypatch.setattr(cases.aiohttp, "ClientSession", Boom)
+    from coverpilot import textcall
+
+    monkeypatch.setattr(textcall.aiohttp, "ClientSession", Boom)
     text, error = asyncio.run(cases.summarize("q", "r", api_key="k", base_url="http://x", model="m"))
     assert text is None
     assert "network down" in error
@@ -103,3 +105,29 @@ def test_store_and_load_roundtrip(tmp_path: Path):
 
 def test_load_missing_file_returns_empty(tmp_path: Path):
     assert cases.load_cases(tmp_path / "none.jsonl") == []
+
+
+def test_summary_uses_the_given_text_call_and_masks_before_asking():
+    seen = {}
+
+    async def ask(system, user, *, json=False):
+        seen.update(system=system, user=user, json=json)
+        return "1. Asked about a lump.\n2. Advisor declined.\n3. Underwriter to review.\n"
+
+    text, error = asyncio.run(cases.summarize("my PAN is ABCDE1234F and I found a lump", "please see a doctor", ask=ask))
+    assert text.startswith("1. Asked about a lump.") and error is None
+    assert "ABCDE1234F" not in seen["user"] and "[PAN masked]" in seen["user"]
+    assert seen["json"] is False and "three-line case note" in seen["system"]
+
+
+def test_summary_text_call_errors_are_reported_not_replaced():
+    async def ask(system, user, *, json=False):
+        raise TimeoutError("flash model took too long")
+
+    text, error = asyncio.run(cases.summarize("q", "r", ask=ask))
+    assert text is None and "took too long" in error
+
+
+def test_summary_without_any_model_is_marked_unavailable():
+    text, error = asyncio.run(cases.summarize("q", "r"))
+    assert text is None and "no text model" in error

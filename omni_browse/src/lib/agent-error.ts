@@ -3,6 +3,8 @@
 // showing it as a red "Meta API error" is wrong, so it is dropped here. Real speech failures are still shown,
 // labelled as voice playback and not as a Meta model error.
 
+import { wording } from './model-labels.ts';
+
 export function isHarmlessAudioNote(message: string): boolean {
   return /TTS context .* completed with no audio/i.test(message);
 }
@@ -10,5 +12,5 @@ export function isHarmlessAudioNote(message: string): boolean {
 export function agentErrorLabel(message: string): string {
   return /\b(tts|text-to-speech|google tts)\b/i.test(message)
     ? `Voice playback problem (Google Cloud TTS): ${message}`
-    : `Meta API error (no fallback configured): ${message}`;
+    : `${wording('errorPrefix')}: ${message}`;
 }

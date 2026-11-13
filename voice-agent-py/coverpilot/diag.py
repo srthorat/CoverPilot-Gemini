@@ -111,8 +111,11 @@ def schedule_release(delay_seconds: float = 3.0, *, loop: asyncio.AbstractEventL
     def run():
         global _release_handle
         _release_handle = None
-        ms = release()
-        logger.debug(f"[memory] released unused memory in {ms:.0f} ms")
+        # On a worker thread: the collection itself holds the GIL, but the finalizers it runs (dead sockets closing)
+        # release it around their system calls, and on a machine with network content filters a UDP close can take a
+        # second each. One session's leftovers took 30 s on the event loop before this moved off it.
+        fut = loop.run_in_executor(None, release)
+        fut.add_done_callback(lambda f: logger.debug(f"[memory] released unused memory in {f.result():.0f} ms") if not f.exception() else logger.warning(f"[memory] release failed: {f.exception()}"))
 
     _release_handle = loop.call_later(delay_seconds, run)
     return True

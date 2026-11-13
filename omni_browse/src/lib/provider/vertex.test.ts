@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { boxesToItems, createVertexProvider, imageSize, toContents, toProviderError, type GenerateResult, type VertexClient } from './vertex.ts';
+import { boxesToItems, createVertexProvider, normaliseLocateBoxes, imageSize, toContents, toProviderError, type GenerateResult, type VertexClient } from './vertex.ts';
 import { ProviderConfigError, ProviderError } from './types.ts';
 
 const ENV = { GOOGLE_CLOUD_PROJECT: 'test-project', GOOGLE_CLOUD_LOCATION: 'global' };
@@ -194,5 +194,34 @@ test('SDK errors map to ProviderError with the HTTP status; timeouts pass throug
   await withEnv(ENV, async () => {
     const p = createVertexProvider(fakeClient(() => { throw api; }));
     await assert.rejects(p.jsonFromText([{ role: 'user', content: 'u' }]), (e: unknown) => e instanceof ProviderError && e.status === 429);
+  });
+});
+
+test('VERTEX_MODEL_LOCATE is used for locate calls only; other text calls keep the flash model', async () => {
+  await withEnv({ ...ENV, VERTEX_MODEL_FLASH: 'gemini-3.5-flash-lite', VERTEX_MODEL_LOCATE: 'gemini-3.8-flash' }, async () => {
+    const calls: Array<{ model: string }> = [];
+    const p = createVertexProvider(fakeClient({ text: '{"ok":1}' }, [], calls));
+    await p.jsonFromText([{ role: 'user', content: 'u' }], { temperature: 0, purpose: 'locate' });
+    await p.jsonFromText([{ role: 'user', content: 'u' }], { temperature: 0 });
+    assert.deepEqual(calls.map((c) => c.model), ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+  });
+  await withEnv({ ...ENV, VERTEX_MODEL_FLASH: 'gemini-3.5-flash-lite', VERTEX_MODEL_LOCATE: '' }, async () => {
+    const calls: Array<{ model: string }> = [];
+    const p = createVertexProvider(fakeClient({ text: '{"ok":1}' }, [], calls));
+    await p.jsonFromText([{ role: 'user', content: 'u' }], { purpose: 'locate' });
+    assert.equal(calls[0].model, 'gemini-3.5-flash-lite'); // unset: the flash model locates too
+  });
+});
+
+test('locate answers on the 0-1000 scale, even for only some edges, come back as fractions', async () => {
+  assert.deepEqual(normaliseLocateBoxes({ aadhaarNumber: { left: 230, top: 673, right: 710, bottom: 767 } }), { aadhaarNumber: { left: 0.23, top: 0.673, right: 0.71, bottom: 0.767 } });
+  assert.deepEqual(normaliseLocateBoxes({ panNumber: { left: 0.47, top: 686, right: 0.94, bottom: 764 }, other: 'x' }), { panNumber: { left: 0.47, top: 0.686, right: 0.94, bottom: 0.764 }, other: 'x' });
+  assert.deepEqual(normaliseLocateBoxes({ panNumber: { left: 0.2, top: 0.3, right: 0.6, bottom: 0.4 } }), { panNumber: { left: 0.2, top: 0.3, right: 0.6, bottom: 0.4 } });
+  await withEnv(ENV, async () => {
+    const p = createVertexProvider(fakeClient({ text: '{"aadhaarNumber":{"left":230,"top":673,"right":710,"bottom":767}}' }));
+    const located = await p.jsonFromText<{ aadhaarNumber: { top: number } }>([{ role: 'user', content: 'u' }], { purpose: 'locate' });
+    assert.equal(located.data.aadhaarNumber.top, 0.673);
+    const plain = await p.jsonFromText<{ aadhaarNumber: { top: number } }>([{ role: 'user', content: 'u' }]);
+    assert.equal(plain.data.aadhaarNumber.top, 673); // only locate answers are rescaled
   });
 });
