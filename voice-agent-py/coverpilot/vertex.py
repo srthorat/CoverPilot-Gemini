@@ -34,6 +34,7 @@ from loguru import logger
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.frames.frames import Frame, InputTextRawFrame, LLMMessagesAppendFrame, TranscriptionFrame
+from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 
@@ -807,16 +808,25 @@ def as_tools_schema(tools: Any) -> Any:
     return ToolsSchema(standard_tools=list(tools))
 
 
-async def apply_role(llm: Any, *, role: str, system_instruction: str, tools: list[FunctionSchema], voice: str, language: str, reconnect: bool = True) -> None:
+async def apply_role(
+    llm: Any, *, role: str, system_instruction: str, tools: list[FunctionSchema], voice: str, language: str, reconnect: bool = True, session: Any = None
+) -> None:
     """Switch the Live service to the other agent: prompt, tools and voice. Pipecat applies the system
-    instruction and tools when the connection is (re)made and stores voice and language in settings, so the
-    switch reconnects with the session-resumption handle (the conversation so far is kept)."""
+    instruction and tools when the connection is (re)made and stores voice and language in settings.
+
+    A genuine role change (Guardian <-> co-browsing) reconnects with NO session-resumption handle and a fresh
+    local context (just the new role's prompt, plus the customer facts and pre-session turns any seed gets): the
+    two agents must never see each other's live conversation, only the same customer's form (read fresh, on
+    demand, through get_screen_state) and the facts that already existed before this session. Without this, Gemini's
+    own session resumption and pipecat's accumulated context would both carry the other role's full turn history
+    straight across the switch (measured 14 Nov 2026: the docstring this replaced said so explicitly)."""
     # A no-op switch (the client sends set_mode for the role already playing right after it connects) must not
     # reconnect: a reconnect drops the turn in flight, and the first typed question was lost exactly that way.
     current = getattr(llm, "_coverpilot_role", None)
     if current == role and llm._settings.system_instruction == system_instruction and llm._settings.voice == voice and llm._settings.language == language:
         logger.debug(f"[mode] vertex live service already plays {role}; nothing to do")
         return
+    role_changed = current is not None and current != role
     llm._coverpilot_role = role
     llm._system_instruction_from_init = system_instruction  # read at connect time (pipecat gemini_live/llm.py _connect)
     # A ToolsSchema, never a bare list: with a context attached, the adapter passes a bare list through untouched and
@@ -825,7 +835,23 @@ async def apply_role(llm: Any, *, role: str, system_instruction: str, tools: lis
     llm._settings.system_instruction = system_instruction
     llm._settings.voice = voice
     llm._settings.language = language
-    logger.info(f"[mode] vertex live service now plays {role} (voice {voice}, language {language})")
+    if role_changed:
+        llm._session_resumption_handle = None  # no server-side resume: the new role starts with no memory of the old one
+        new_messages = seed_messages(session, system_instruction) if session is not None else [{"role": "system", "content": system_instruction}]
+        # The same LLMContext object the aggregators hold (not a new instance): they keep that reference and push it
+        # again, by reference, on the next turn. Swapping in a new instance here would only change what this Live
+        # service object points at for a moment; the aggregators' own copy, still full of the other role's history,
+        # would land right back on this attribute the next time anything (a late-finishing verifier call, a tool
+        # result) made them push a context frame. Mutating messages in place fixes it for both holders of the
+        # reference at once, however that next push is timed (measured 14 Nov 2026: a tool result from the role just
+        # left landed in the new role's session this way, moments after the switch).
+        if llm._context is not None and hasattr(llm._context, "set_messages"):
+            llm._context.set_messages(new_messages)
+        else:
+            llm._context = LLMContext(new_messages)
+        logger.info(f"[mode] vertex live service now plays {role} (voice {voice}, language {language}); fresh context, no shared history with the other role")
+    else:
+        logger.info(f"[mode] vertex live service now plays {role} (voice {voice}, language {language})")
     if reconnect and hasattr(llm, "_reconnect"):
         await llm._reconnect()
 

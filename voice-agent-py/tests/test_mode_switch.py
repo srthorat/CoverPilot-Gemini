@@ -202,3 +202,85 @@ def test_vertex_language_monitor_shows_the_answer_and_asks_once_for_it_in_the_ri
     texts = [fr for fr in out if isinstance(fr, LLMTextFrame)]
     assert texts and texts[0].append_to_context is False  # the Live service owns the context
     assert session.main_started is True
+
+class _FakeSharedContext:
+    """Stands in for pipecat's real LLMContext: a plain list the Live service and the upstream aggregators hold
+    the SAME reference to (push_context_frame() sends that reference, not a copy), mutated in place by
+    set_messages(), exactly like the real one (`self._messages[:] = messages`)."""
+
+    def __init__(self, messages):
+        self._messages = list(messages)
+
+    def get_messages(self):
+        return list(self._messages)
+
+    def set_messages(self, messages):
+        self._messages[:] = messages
+
+
+def test_a_real_role_switch_drops_resumption_and_starts_a_fresh_context():
+    """The two agents must never see each other's live conversation: Gemini's own session resumption and
+    pipecat's accumulated context would both otherwise carry the other role's full turn history straight across
+    the switch (see apply_role's docstring)."""
+    from coverpilot.session import SessionState
+    from coverpilot.vertex import apply_role, cobrowse_tools, guardian_tools
+
+    class FakeLive:
+        def __init__(self, context):
+            self._settings = SimpleNamespace(system_instruction="COBROWSE PROMPT", voice="Aoede", language="en-IN")
+            self._system_instruction_from_init = "COBROWSE PROMPT"
+            self._tools_from_init = []
+            self._coverpilot_role = "cobrowse"
+            self._session_resumption_handle = "resume-handle-from-the-cobrowse-conversation"
+            self._context = context
+
+        async def _reconnect(self):
+            pass
+
+    # The upstream aggregator's own reference to the SAME object (what push_context_frame() would resend).
+    shared_context = _FakeSharedContext(["system prompt", "customer: my income is 12 lakh", "agent: filled it"])
+    live = FakeLive(shared_context)
+    session = SessionState()
+    session.memory_text = "Customer previously said they prefer Hindi."
+    asyncio.run(
+        apply_role(live, role="guardian", system_instruction="GUARDIAN PROMPT", tools=guardian_tools(), voice="Charon", language="en-IN", session=session)
+    )
+    assert live._session_resumption_handle is None  # no server-side resume: the server can't restore the old history either
+    assert live._context is shared_context  # mutated in place, not swapped for a new object the aggregator never sees
+    messages = live._context.get_messages()
+    assert messages[0] == {"role": "system", "content": "GUARDIAN PROMPT"}
+    joined = " ".join(str(m) for m in messages)
+    assert "12 lakh" not in joined and "filled it" not in joined  # nothing from the co-browsing conversation leaked in
+    assert "Hindi" in joined  # the same customer's remembered facts are legitimate carry-over, not live conversation
+
+    # The aggregator pushing its context frame again afterwards (e.g. a late-finishing tool result from the role just
+    # left, see apply_role's docstring) must see the SAME wiped messages, not resurrect the old conversation.
+    assert shared_context.get_messages() == live._context.get_messages()
+
+
+def test_a_same_role_settings_update_keeps_the_conversation_and_resumption():
+    """Switching voice or language without changing role (or the client's redundant re-send of the role already
+    playing) must not wipe context: that is normal continuity, not a Guardian/co-browse boundary crossing."""
+    from coverpilot.session import SessionState
+    from coverpilot.vertex import apply_role, cobrowse_tools
+
+    class FakeLive:
+        def __init__(self):
+            self._settings = SimpleNamespace(system_instruction="COBROWSE PROMPT", voice="Aoede", language="en-IN")
+            self._system_instruction_from_init = "COBROWSE PROMPT"
+            self._tools_from_init = []
+            self._coverpilot_role = "cobrowse"
+            self._session_resumption_handle = "keep-me"
+            self._context = _FakeSharedContext(["unchanged"])
+
+        async def _reconnect(self):
+            pass
+
+    live = FakeLive()
+    session = SessionState()
+    asyncio.run(
+        apply_role(live, role="cobrowse", system_instruction="COBROWSE PROMPT (hi)", tools=cobrowse_tools(), voice="Aoede", language="hi-IN", session=session)
+    )
+    assert live._session_resumption_handle == "keep-me"
+    assert live._context.get_messages() == ["unchanged"]
+

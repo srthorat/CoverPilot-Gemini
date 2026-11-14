@@ -449,7 +449,8 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
         verifier.speak = speak
 
     async def switch_role(mode: str) -> None:
-        """Vertex: the one Live service plays the other agent (prompt, tools, voice); reconnects with the resumption handle."""
+        """Vertex: the one Live service plays the other agent (prompt, tools, voice). A real switch between Guardian
+        and co-browsing reconnects with no shared history (see apply_role); same-role settings updates keep it."""
         await apply_role(
             llm,
             role=mode,
@@ -457,6 +458,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
             tools=tools_for_role(mode),
             voice=gemini_voice_for(session.active_persona()),
             language=gemini_language_for(session.lang, session.accent),
+            session=session,
         )
 
     @rtvi.event_handler("on_client_ready")
