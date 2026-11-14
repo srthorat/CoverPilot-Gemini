@@ -575,7 +575,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const [sessionStats, setSessionStats] = useState<SessionStats>({ interrupts: 0, approve: 0, amend: 0, reject: 0, error: 0 });
   const speechEndRef = useRef<number | null>(null);
   const [cases, setCases] = useState<CaseRecord[]>([]);
-  const [presenterMode] = useState<boolean>(initialPresenter);
+  // /presenter is the documented route (the server passes initialPresenter). ?presenter is accepted too, but it is
+  // read after mount, not in the initializer: the server always renders with initialPresenter, so the first client
+  // paint must match that too, or React logs a hydration mismatch and discards the server HTML.
+  const [presenterMode, setPresenterMode] = useState<boolean>(initialPresenter);
+  useEffect(() => {
+    if (!initialPresenter && new URLSearchParams(window.location.search).has('presenter')) setPresenterMode(true);
+  }, [initialPresenter]);
   const devRef = useRef<boolean>(false);
   // "What the agent sees": the last frame + state actually sent to Muse Spark.
   const [agentView, setAgentView] = useState<{ frameDataUrl: string | null; sentAt: number | null; step: number | null }>({

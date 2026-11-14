@@ -199,6 +199,16 @@ EscalateCallback = Callable[[str, str], Awaitable[None]]
 
 TurnCallback = Callable[[str], Awaitable[None]]
 
+# Integrity Guardian has no tool that fills, selects or edits anything (its own role, both providers); if it still
+# claims to have done one of these, that is the model breaking its own instruction, not a real change (nothing in
+# the gated action set can produce one). Caught here as a backstop, since the prompt alone does not always hold.
+_FALSE_CLAIM = re.compile(r"\b(i have|i've|i|we have|we've|we)\s+(set|change[ds]?|updat(?:e|ed)|fill(?:ed)?|enter(?:ed)?|appl(?:y|ied))\b", re.I)
+
+
+def claims_unapplied_change(role: str, spoken: str) -> bool:
+    """True when a Guardian reply claims to have changed the application, which it can never do."""
+    return role == "guardian" and bool(_FALSE_CLAIM.search(spoken))
+
 
 class ActionMarkerFilter(FrameProcessor):
     def __init__(
@@ -208,6 +218,7 @@ class ActionMarkerFilter(FrameProcessor):
         on_turn_complete: TurnCallback | None = None,
         on_escalate: EscalateCallback | None = None,
         on_language_retry: Callable[[], Awaitable[None]] | None = None,
+        on_false_claim: Callable[[], Awaitable[None]] | None = None,
         strict_language: bool = True,
         append_text_to_context: bool = True,
         gate: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
@@ -223,6 +234,7 @@ class ActionMarkerFilter(FrameProcessor):
         self._append_text_to_context = append_text_to_context
         self._gate = gate  # Live path: the same role and step gate the tools go through, before the action is pushed
         self._on_language_retry = on_language_retry
+        self._on_false_claim = on_false_claim
         self._on_action = on_action
         self._on_turn_complete = on_turn_complete
         self._on_escalate = on_escalate
@@ -310,6 +322,16 @@ class ActionMarkerFilter(FrameProcessor):
                     await self._on_language_retry()
                 elif not ok:
                     logger.warning(f"[language] answer not in {self._session.reply_lang} ({why}); monitor only on this provider")
+            if (
+                self._on_false_claim is not None
+                and self._session.retries_done < 1
+                and claims_unapplied_change(self._session.role, self._spoken)
+            ):
+                # Integrity Guardian just claimed to have changed the application; it never can. The claim was
+                # already spoken and shown, so it cannot be unsaid: ask it once, right away, to correct itself.
+                self._session.retries_done += 1
+                logger.warning(f"[guardian] reply claimed an unapplied change: {safe_text(self._spoken)!r}; asking it to correct itself")
+                await self._on_false_claim()
             if self._discard:
                 # Wrong language: nothing of this draft was spoken or shown. Close it quietly and ask once more.
                 self._in_response = False

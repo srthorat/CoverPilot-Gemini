@@ -402,6 +402,22 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
 
     actions._on_language_retry = say_again_in_language if vertex else ask_again_in_language
 
+    async def correct_guardian_claim() -> None:
+        # Integrity Guardian just claimed to have changed the application; it has no tool that can. The claim was
+        # already spoken and shown, so it cannot be unsaid: say, right now and plainly, that nothing changed.
+        note = (
+            "You just told the customer you changed, set, filled, updated or entered something. That was wrong: "
+            "you have no tool to do that and nothing changed. Say plainly, right now, that you did not change "
+            "anything, you only review the application, and offer to take them to the step so they can change it "
+            "themselves."
+        )
+        if vertex:
+            await send_to_model(say_note(note))
+        else:
+            await speak(note)
+
+    actions._on_false_claim = correct_guardian_claim
+
     async def send_to_model(frame) -> None:
         """Hand an appended user message (typed text, an application note) to the model. Meta: through the pipeline.
         Vertex: injected at the turn tracker, just before the Live service, because the user aggregator swallows
