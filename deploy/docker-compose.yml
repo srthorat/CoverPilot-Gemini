@@ -6,7 +6,11 @@
 #   secrets/.env.local   the app's settings and keys, copied from omni_browse/.env.local:
 #                        META_MODEL_API_KEY, GOOGLE_TTS_API_KEY, TURN_*, and GUARDIAN_PROVIDER plus the
 #                        GUARDIAN_OPEN_* values when Muse Spark Open is used (see omni_browse/.env.example).
+#                        On MODEL_PROVIDER=vertex, GOOGLE_APPLICATION_CREDENTIALS in this file must read
+#                        /app/secrets/gcp-sa.json (deploy.sh rewrites it to that when GCP_SA_KEY is set).
 #                        Keys are mounted read-only at run time and are never baked into the image.
+#   secrets/gcp-sa.json  the Vertex AI service-account key (deploy.sh writes a harmless placeholder here
+#                        on a Meta-only deploy, so the bind mount always has a file to attach to).
 # See support/docs/DEPLOY.md for the full steps.
 services:
   coverpilot:
@@ -21,6 +25,7 @@ services:
       TRUST_PROXY: "true"
     volumes:
       - ./secrets/.env.local:/app/omni_browse/.env.local:ro
+      - ./secrets/gcp-sa.json:/app/secrets/gcp-sa.json:ro
       # memory.sqlite, cases.jsonl and vault/ (encrypted paused proposals, ciphertext only) live here
       - coverpilot-data:/app/voice-agent-py/data
 

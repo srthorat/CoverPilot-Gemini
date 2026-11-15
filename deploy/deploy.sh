@@ -11,6 +11,10 @@
 # - The image is built for linux/amd64 (most EC2 types). For Graviton (arm64) set PLATFORM=linux/arm64.
 # - Extra ssh/scp options (for example -i key.pem) go in SSH_OPTS; extra docker build flags
 #   (for example --build-arg NEXT_PUBLIC_ALLOW_OWN_FILES=true) go in BUILD_ARGS.
+# - For MODEL_PROVIDER=vertex, set GCP_SA_KEY=/path/to/service-account.json: it is uploaded to
+#   secrets/gcp-sa.json on the host and GOOGLE_APPLICATION_CREDENTIALS in the sent env file is rewritten
+#   to the in-container path (/app/secrets/gcp-sa.json) regardless of what it says locally. Without
+#   GCP_SA_KEY a harmless placeholder file is written instead, so the bind mount always has a target.
 set -euo pipefail
 
 TARGET="${1:?usage: deploy.sh <ssh-target> <public-ip-or-hostname> [env-file]}"
@@ -20,6 +24,8 @@ PLATFORM="${PLATFORM:-linux/amd64}"
 TAG="coverpilot:${PLATFORM#linux/}"
 REMOTE_DIR="${REMOTE_DIR:-coverpilot}"
 SSH_OPTS="${SSH_OPTS:-}"
+GCP_SA_KEY="${GCP_SA_KEY:-}"
+if [ -n "$GCP_SA_KEY" ] && [ ! -f "$GCP_SA_KEY" ]; then echo "GCP_SA_KEY not found: $GCP_SA_KEY" >&2; exit 1; fi
 
 cd "$(dirname "$0")/.."
 [ -f "$ENV_FILE" ] || { echo "env file not found: $ENV_FILE" >&2; exit 1; }
@@ -44,13 +50,26 @@ echo "==> sending the image (this is a few hundred MB compressed)"
 docker save "$TAG" | gzip | ssh_ "gunzip | docker load"
 
 echo "==> sending the stack and keys"
-# The directory is owner-only on the host; the file itself must stay readable because the container runs as uid 10001.
+# The directory is owner-only on the host; the files themselves must stay readable because the container runs as uid 10001.
 ssh_ "mkdir -p $REMOTE_DIR/secrets && chmod 700 $REMOTE_DIR/secrets"
 # shellcheck disable=SC2086
 scp $SSH_OPTS deploy/docker-compose.yml deploy/Caddyfile "$TARGET:$REMOTE_DIR/"
+
+TMP_ENV="$(mktemp)"
+trap 'rm -f "$TMP_ENV"' EXIT
+# The env file's own GOOGLE_APPLICATION_CREDENTIALS, if any, points at a local path (e.g. on this Mac);
+# the only valid in-container value is where gcp-sa.json is bind-mounted below.
+sed "s#^GOOGLE_APPLICATION_CREDENTIALS=.*#GOOGLE_APPLICATION_CREDENTIALS=/app/secrets/gcp-sa.json#" "$ENV_FILE" > "$TMP_ENV"
 # shellcheck disable=SC2086
-scp $SSH_OPTS "$ENV_FILE" "$TARGET:$REMOTE_DIR/secrets/.env.local"
-ssh_ "chmod 644 $REMOTE_DIR/secrets/.env.local && printf 'PUBLIC_HOST=%s\nCOVERPILOT_IMAGE=%s\n' '$PUBLIC_HOST' '$TAG' > $REMOTE_DIR/.env"
+scp $SSH_OPTS "$TMP_ENV" "$TARGET:$REMOTE_DIR/secrets/.env.local"
+
+if [ -n "$GCP_SA_KEY" ]; then
+  # shellcheck disable=SC2086
+  scp $SSH_OPTS "$GCP_SA_KEY" "$TARGET:$REMOTE_DIR/secrets/gcp-sa.json"
+else
+  ssh_ "[ -f $REMOTE_DIR/secrets/gcp-sa.json ] || echo '{}' > $REMOTE_DIR/secrets/gcp-sa.json"
+fi
+ssh_ "chmod 644 $REMOTE_DIR/secrets/.env.local $REMOTE_DIR/secrets/gcp-sa.json && printf 'PUBLIC_HOST=%s\nCOVERPILOT_IMAGE=%s\n' '$PUBLIC_HOST' '$TAG' > $REMOTE_DIR/.env"
 
 echo "==> starting"
 ssh_ "cd $REMOTE_DIR && docker compose up -d"

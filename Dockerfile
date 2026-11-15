@@ -27,6 +27,11 @@ COPY omni_browse/ ./
 # The demo reads the bundled sample documents only; build with --build-arg NEXT_PUBLIC_ALLOW_OWN_FILES=true to show the own-file controls.
 ARG NEXT_PUBLIC_ALLOW_OWN_FILES=false
 ENV NEXT_PUBLIC_ALLOW_OWN_FILES=$NEXT_PUBLIC_ALLOW_OWN_FILES
+# .env* is excluded from the build context (keys are never baked into the image), so NEXT_PUBLIC_MODEL_PROVIDER
+# must be passed here too, matching the MODEL_PROVIDER the run-time env file sets: a Vertex deploy without this
+# build arg silently builds Meta-wording UI, since it reads the compiled-in default instead of the live setting.
+ARG NEXT_PUBLIC_MODEL_PROVIDER=meta
+ENV NEXT_PUBLIC_MODEL_PROVIDER=$NEXT_PUBLIC_MODEL_PROVIDER
 RUN pnpm build && pnpm prune --prod
 
 
@@ -39,6 +44,7 @@ RUN useradd --create-home --uid 10001 app
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
+    UV_HTTP_TIMEOUT=180 \
     PYTHONUNBUFFERED=1 \
     LOGURU_DIAGNOSE=False \
     NODE_ENV=production \
