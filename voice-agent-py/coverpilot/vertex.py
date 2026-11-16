@@ -51,7 +51,8 @@ from .stepgate import drop_blocked_navigation, gate_note, missing_on_step
 FORM_ACTION_TYPES = ("fill", "select", "ladder", "cover", "nominate")
 ACTION_TYPES = FORM_ACTION_TYPES + ("navigate", "ui", "escalate")
 
-COBROWSE_UI_ACTIONS = ("open_terms", "close_terms", "pause_proposal", "open_guardian")
+COBROWSE_UI_ACTIONS = ("open_terms", "close_terms", "pause_proposal", "open_guardian", "scan_sample_document")
+SAMPLE_DOCUMENT_TYPES = ("pan", "aadhaar", "salary-slip")
 GUARDIAN_UI_ACTIONS = ("guardian_next", "guardian_prev", "guardian_section", "open_cobrowse")
 ESCALATE_REASONS = ("medical", "override", "other")
 
@@ -158,8 +159,17 @@ def cobrowse_tools() -> list[FunctionSchema]:
         ),
         FunctionSchema(
             name="ui",
-            description="Open or close the terms drawer (with a clause number 1 to 8 to highlight), pause the proposal, or hand over to Integrity Guardian.",
-            properties={"action": _str("The UI action", COBROWSE_UI_ACTIONS), "clause": {"type": "integer", "description": "Clause 1 to 8 for open_terms"}},
+            description=(
+                "Open or close the terms drawer (with a clause number 1 to 8 to highlight), pause the proposal, hand over to "
+                "Integrity Guardian, or click a sample document button for the customer (scan_sample_document with docType "
+                "pan, aadhaar or salary-slip) when they ask you to read or use a sample. You cannot do this for their own "
+                "uploaded file; tell them to click it themselves instead."
+            ),
+            properties={
+                "action": _str("The UI action", COBROWSE_UI_ACTIONS),
+                "clause": {"type": "integer", "description": "Clause 1 to 8 for open_terms"},
+                "docType": _str("Sample document type for scan_sample_document", SAMPLE_DOCUMENT_TYPES),
+            },
             required=["action"],
         ),
         FunctionSchema(
@@ -386,6 +396,9 @@ class VertexToolHandlers:
             v = params.arguments.get(k)
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 act[k] = int(v)
+        if name == "scan_sample_document":
+            doc_type = params.arguments.get("docType")
+            act["docType"] = doc_type if doc_type in SAMPLE_DOCUMENT_TYPES else "pan"
         target = "drawer-terms-conditions" if name == "open_terms" else None
         action = {"targetElementId": target, "actionTitle": f"UI: {name}", "fieldAction": act, "fieldActions": [act], "escalate": None}
         await params.result_callback(await self._dispatch(action, params))

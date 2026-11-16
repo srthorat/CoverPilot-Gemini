@@ -153,6 +153,26 @@ def test_the_guardian_cannot_apply_form_actions_and_has_its_own_ui_set():
     assert p.results[0]["ok"] is True and pushed[-1].data["fieldAction"] == {"type": "ui", "action": "guardian_section", "section": 3}
 
 
+def test_scan_sample_document_carries_the_doc_type_and_defaults_to_pan():
+    session = SessionState()
+    pushed = []
+    h = _handlers(session)
+    p = _Params({"action": "scan_sample_document", "docType": "aadhaar"}, pushed)
+    asyncio.run(h.ui(p))
+    assert p.results[0]["ok"] is True
+    assert pushed[-1].data["fieldAction"] == {"type": "ui", "action": "scan_sample_document", "docType": "aadhaar"}
+    pushed = []
+    p = _Params({"action": "scan_sample_document", "docType": "not-a-real-type"}, pushed)
+    asyncio.run(h.ui(p))
+    assert pushed[-1].data["fieldAction"]["docType"] == "pan"  # an invalid docType falls back to pan, never dropped
+    # the Guardian has its own, read-only ui set and never gets this action
+    session.role = "guardian"
+    h = _handlers(session)
+    p = _Params({"action": "scan_sample_document", "docType": "pan"}, [])
+    asyncio.run(h.ui(p))
+    assert p.results[0]["ok"] is False
+
+
 def test_escalate_opens_a_case_and_changes_nothing():
     session = SessionState()
     opened = []

@@ -128,4 +128,5 @@ export const LIMITS = {
   policyCard: { name: 'policy-card', perMinute: 6, maxBodyBytes: 20_000 },
   vault: { name: 'vault', perMinute: 30, maxBodyBytes: 210_000 }, // blobs are at most 200 KB (vault-store.ts)
   iceServers: { name: 'ice-servers', perMinute: 5 }, // a session needs one call; each one mints a credential
+  telemetry: { name: 'telemetry', perMinute: 120, maxBodyBytes: 4_000 }, // one small event per funnel step/action
 } as const;

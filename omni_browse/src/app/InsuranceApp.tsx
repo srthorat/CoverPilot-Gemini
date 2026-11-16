@@ -1,6 +1,7 @@
 'use client';
 
 import { blurCopy } from '@/lib/kyc-blur';
+import { track } from '@/lib/telemetry-client';
 import { ALLOW_OWN_FILES, MODEL_PROVIDER_PUBLIC } from '@/lib/flags';
 import { PROVIDER_ERROR_LINE, modelLabel, roleLabel, runtimeStrip, wording } from '@/lib/model-labels';
 import { decryptDraft, encryptDraft, generateResumeKey, normalizeResumeKey, storedAuth, storeAuth, VaultKeyError } from '@/lib/vault';
@@ -290,13 +291,26 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const [policyIssued, setPolicyIssued] = useState<boolean>(false);
   // Checkout: the customer signs the proposal, then pays the first premium. Both are demos and both are
   // customer-only: nothing the agent does can sign or pay.
-  const [esign, setEsign] = useState<{ typedName: string; consent: boolean; signedAt: string | null; hash: string | null; fingerprint: string | null; error: string | null }>({
+  const [esign, setEsign] = useState<{
+    typedName: string;
+    consent: boolean;
+    signedAt: string | null;
+    hash: string | null;
+    fingerprint: string | null;
+    error: string | null;
+    otpCode: string | null;
+    otpInput: string;
+    otpError: string | null;
+  }>({
     typedName: '',
     consent: false,
     signedAt: null,
     hash: null,
     fingerprint: null,
     error: null,
+    otpCode: null,
+    otpInput: '',
+    otpError: null,
   });
   const [payment, setPayment] = useState<{ mode: 'upi' | 'card' | 'netbanking' | 'autopay'; status: 'idle' | 'processing' | 'paid'; txnId: string | null; paidAt: string | null; amount: number | null }>({
     mode: 'upi',
@@ -808,6 +822,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     lastActivityRef.current = Date.now();
     setIsConnecting(true);
     playChime();
+    track('voice_session_started', { step: activeStep, lang: selectedLanguage, meta: { resuming, mode: modeRef.current } });
     try {
       setIsCoBrowsingConnected(true);
       isCoBrowsingConnectedRef.current = true;
@@ -883,6 +898,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
   // Disconnect the WebRTC session
   const disconnectCoBrowsingSession = (reason?: 'idle') => {
+    track('voice_session_ended', { step: activeStep, lang: selectedLanguage, meta: { reason: reason || 'manual' } });
     setIsCoBrowsingConnected(false);
     setIsScreenSharing(false);
     setScreenControlStatus('revoked');
@@ -970,6 +986,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   // this step and was spoken moments ago (a stale step-1 item used to be replayed on any step).
   const handleLanguageChange = (newLang: 'en' | 'hi' | 'mr') => {
     setSelectedLanguage(newLang);
+    track('language_switched', { step: activeStep, lang: newLang });
     if (!isCoBrowsingConnected) return;
     agentRef.current?.setLanguage(newLang);
     const line = languageSwitchLine(newLang, activeStep);
@@ -1153,6 +1170,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         else if (action.action === 'guardian_next') openGuardianSection(guardianSectionRef.current + 1, true);
         else if (action.action === 'guardian_prev') openGuardianSection(guardianSectionRef.current - 1, true);
         else if (action.action === 'guardian_section') openGuardianSection(Math.max(0, Number(action.section) - 1), true);
+        else if (action.action === 'scan_sample_document') {
+          const docType = action.docType === 'aadhaar' ? 'aadhaar' : action.docType === 'salary-slip' ? 'salary-slip' : 'pan';
+          if (modeRef.current !== 'cobrowse') setMode('cobrowse');
+          const btnId = docType === 'aadhaar' ? 'button-sample-aadhaar' : docType === 'salary-slip' ? 'button-sample-salary-slip' : 'button-sample-pan';
+          track('scan_sample_document_voice', { step: activeStep, lang: selectedLanguage, meta: { type: docType } });
+          glideAgentCursorToElement(btnId, title || `Scanning the sample ${docType === 'salary-slip' ? 'salary slip' : docType} card`, () => handleRunSampleKycOcr(docType));
+        }
       } else if (action.type === 'select') {
         const on = Boolean(action.value);
         if (action.field === 'criticalIllness') {
@@ -2093,6 +2117,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       if (slipLeaks.length) {
         // Fail closed: a scan whose numbers could still be read is not used at all.
         setChatMessages((prev) => [...prev, { sender: 'agent', text: leakMessage(slipLeaks), time: stampNow() }]);
+        track('ocr_scan', { step: activeStep, lang: selectedLanguage, meta: { type: 'salary-slip', ok: false, ownFile: Boolean(uploadUrl) } });
         return;
       }
       const f = data.fields as { fullName: string | null; employerName: string | null; monthlyGross: string | null; annualIncome: string | null; payPeriod: string | null; bankAccountMasked: string | null };
@@ -2111,9 +2136,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           reconcileDocument('salary slip', { annualIncome: incomeRangeFor(f.annualIncome || ''), fullName: f.fullName || '' });
         });
       }
+      track('ocr_scan', { step: activeStep, lang: selectedLanguage, meta: { type: 'salary-slip', ok: true, ownFile: Boolean(uploadUrl) } });
     } catch (e: any) {
       setKycRedaction((prev) => prev && { ...prev, status: `Failed: ${e?.message || e}` });
       setChatMessages((prev) => [...prev, { sender: 'agent', text: e instanceof ShieldRefusal ? e.message : `Income proof OCR failed (${wording('errorNote')}): ${e?.message || e}`, time: stampNow() }]);
+      track('ocr_scan', { step: activeStep, lang: selectedLanguage, meta: { type: 'salary-slip', ok: false, ownFile: Boolean(uploadUrl) } });
     }
   };
 
@@ -2222,6 +2249,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       if (leaks.length) {
         // Fail closed: a scan whose number could still be read is not used at all (nothing is filled in).
         setChatMessages((prev) => [...prev, { sender: 'agent', text: leakMessage(leaks), time: stampNow() }]);
+        track('ocr_scan', { step: activeStep, lang: selectedLanguage, meta: { type, ok: false, ownFile: Boolean(uploadUrl) } });
         return;
       }
       const f = data.fields as {
@@ -2267,12 +2295,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         reconcileDocument(`${label} card`, { fullName: f.fullName || '', dob: f.dob || '', pincode: f.pincode || '', city: f.city || '', gender });
         if (!uploadUrl) setProfile((prev) => ({ ...prev, ...(type === 'pan' ? { panNumber: SAMPLE_IDS.pan } : { aadhaarNumber: SAMPLE_IDS.aadhaar }) }));
       });
+      track('ocr_scan', { step: activeStep, lang: selectedLanguage, meta: { type, ok: true, ownFile: Boolean(uploadUrl) } });
     } catch (e: any) {
       setKycRedaction((prev) => prev && { ...prev, status: `Failed: ${e?.message || e}` });
       setChatMessages((prev) => [
         ...prev,
         { sender: 'agent', text: e instanceof ShieldRefusal ? e.message : `KYC pipeline failed (${wording('errorNote')}): ${e?.message || e}`, time: stampNow() },
       ]);
+      track('ocr_scan', { step: activeStep, lang: selectedLanguage, meta: { type, ok: false, ownFile: Boolean(uploadUrl) } });
     }
   };
 
@@ -2313,7 +2343,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         netEffectiveYearlyCost: `₹${netCost.toLocaleString()}/yr (effective ₹${Math.round(netCost / 12)}/month)`,
       },
       eSignature: esignValid
-        ? { signedBy: esign.typedName.trim(), signedAt: esign.signedAt, signatureHash: esign.hash, note: 'Demo e-sign: typed name and consent only, no Aadhaar OTP, not legally binding' }
+        ? { signedBy: esign.typedName.trim(), signedAt: esign.signedAt, signatureHash: esign.hash, note: 'Demo e-sign: typed name, consent and a simulated OTP, not a real Aadhaar e-sign, not legally binding' }
         : { status: 'not signed' },
       firstPremiumPayment: paymentValid
         ? { transactionId: payment.txnId, amount: `₹${payment.amount}`, mode: payment.mode, paidAt: payment.paidAt, note: 'Demo checkout: no real money moved' }
@@ -2546,7 +2576,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     setLifeStageEscalator(Boolean(d.lifeStageEscalator));
     if (d.nomination) setNomination((n) => ({ ...n, ...d.nomination }));
     if (d.underwriting) setUnderwriting((u) => ({ ...u, ...d.underwriting }));
-    setEsign({ typedName: '', consent: false, signedAt: null, hash: null, fingerprint: null, error: null });
+    setEsign({ typedName: '', consent: false, signedAt: null, hash: null, fingerprint: null, error: null, otpCode: null, otpInput: '', otpError: null });
     setPayment({ mode: 'upi', status: 'idle', txnId: null, paidAt: null, amount: null });
     setActiveStep(Math.min(5, Math.max(1, Number(d.activeStep) || 1)));
     setDraftId(id);
@@ -2645,6 +2675,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     const id = `NEXA-LIFE-2026-${Math.floor(100000 + Math.random() * 900000)}`;
     setProposalId(id);
     setPolicyIssued(true);
+    track('policy_issued', { step: activeStep, lang: selectedLanguage });
     if (draftId) deleteDraft(draftId);
     setActiveStep(5);
     const msg = selectedLanguage === 'hi'
@@ -2682,6 +2713,21 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [screenControlStatus]);
 
+  // ESC also closes whichever full-screen dialog is open, same as clicking its own close button.
+  useEffect(() => {
+    const anyOpen = showArchInspector || showEvidenceDrawer || showAuditCertModal || showTermsDrawer;
+    if (!anyOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showArchInspector) setShowArchInspector(false);
+      else if (showEvidenceDrawer) setShowEvidenceDrawer(false);
+      else if (showAuditCertModal) setShowAuditCertModal(false);
+      else if (showTermsDrawer) setShowTermsDrawer(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showArchInspector, showEvidenceDrawer, showAuditCertModal, showTermsDrawer]);
+
   // Glide Agent Virtual Cursor smoothly across viewport to target element
   // Which step renders each clickable target, so the agent can switch screens before clicking.
   // Move to a step only if every step before it is valid; otherwise stop at the first incomplete one
@@ -2708,6 +2754,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
   const stepForElement = (elementId: string): number | null => {
     if (/^step-tab-/.test(elementId)) return null;
+    if (/^button-sample-/.test(elementId)) return 1;
     if (/^(field-|select-|input-|option-)/.test(elementId) && elementId !== 'field-section-45') return 1;
     if (elementId === 'card-esign' || elementId === 'card-payment') return 5;
     if (/^(cover-tier-|card-)/.test(elementId) && elementId !== 'card-premium-summary') return 2;
@@ -2987,20 +3034,37 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
   };
 
-  const signProposal = async () => {
+  // Demo e-sign now has a simulated OTP step (requestEsignOtp -> verifyEsignOtp) instead of signing the
+  // moment the name is typed: closer to a real Aadhaar e-sign flow, still clearly marked as a demo since
+  // there is no real SMS and the code is shown right on screen rather than sent anywhere.
+  const requestEsignOtp = () => {
     const typed = esign.typedName.trim().replace(/\s+/g, ' ');
     const expected = (profile.fullName || '').trim().replace(/\s+/g, ' ');
     const fail = (error: string) => setEsign((e) => ({ ...e, error }));
     if (!esign.consent) return fail('Please tick the declaration first.');
     if (!expected) return fail('Add your full name in Step 1 first.');
     if (typed.toLowerCase() !== expected.toLowerCase()) return fail(`Type your name exactly as it is on the form: ${expected}`);
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    setEsign((e) => ({ ...e, otpCode: code, otpInput: '', otpError: null, error: null }));
+    setChatMessages((prev) => [...prev, { sender: 'agent', text: `A one-time code was sent for your e-sign (demo: no real SMS, so it is shown on screen here: ${code}). Enter it to sign.`, time: stampNow() }]);
+    track('esign_otp_sent', { step: activeStep, lang: selectedLanguage });
+  };
+
+  const verifyEsignOtp = async () => {
+    if (!esign.otpCode) return;
+    const typed = esign.typedName.trim().replace(/\s+/g, ' ');
+    if (esign.otpInput.trim() !== esign.otpCode) {
+      setEsign((e) => ({ ...e, otpError: 'Incorrect code. Check it and try again, or resend.' }));
+      return;
+    }
     const signedAt = new Date().toISOString();
     try {
       const hash = await sha256Hex(`${proposalFingerprint}|${typed}|${signedAt}`);
-      setEsign((e) => ({ ...e, signedAt, hash, fingerprint: proposalFingerprint, error: null }));
-      setChatMessages((prev) => [...prev, { sender: 'agent', text: `Proposal e-signed by ${typed} (demo e-sign: no Aadhaar OTP, not legally binding). You can pay the first premium now.`, time: stampNow() }]);
+      setEsign((e) => ({ ...e, signedAt, hash, fingerprint: proposalFingerprint, error: null, otpError: null, otpCode: null }));
+      setChatMessages((prev) => [...prev, { sender: 'agent', text: `Proposal e-signed by ${typed} after OTP verification (demo e-sign: not legally binding). You can pay the first premium now.`, time: stampNow() }]);
+      track('esign_signed', { step: activeStep, lang: selectedLanguage });
     } catch {
-      fail('Signing needs a secure (HTTPS) page. Open the app over HTTPS or on localhost.');
+      setEsign((e) => ({ ...e, otpError: 'Signing needs a secure (HTTPS) page. Open the app over HTTPS or on localhost.' }));
     }
   };
 
@@ -3008,10 +3072,12 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     if (!esignValid || payment.status === 'processing') return;
     const amount = totalMonthlyPayable;
     setPayment((p) => ({ ...p, status: 'processing' }));
+    track('payment_submitted', { step: activeStep, lang: selectedLanguage, meta: { mode: payment.mode } });
     setTimeout(() => {
       const txnId = `NEXA-TXN-${Math.floor(100000000 + Math.random() * 900000000)}`;
       setPayment((p) => ({ ...p, status: 'paid', txnId, paidAt: new Date().toISOString(), amount }));
       setChatMessages((prev) => [...prev, { sender: 'agent', text: `First premium of ₹${amount} received (demo checkout: no real money moved). Transaction ${txnId}. You can issue your policy now.`, time: stampNow() }]);
+      track('payment_succeeded', { step: activeStep, lang: selectedLanguage, meta: { mode: payment.mode } });
     }, 1500);
   };
 
@@ -3120,6 +3186,15 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     setAgentCursor((prev) => (prev.visible ? { ...prev, visible: false } : prev));
     setSpotlightedElementId(null);
   }, [activeStep]);
+
+  // Funnel telemetry: a session's furthest step reached, so the admin view can see where customers drop off.
+  useEffect(() => {
+    track('step_reached', { step: activeStep, lang: selectedLanguage });
+  }, [activeStep]);
+
+  useEffect(() => {
+    if (mode === 'guardian') track('guardian_opened', { step: activeStep, lang: selectedLanguage });
+  }, [mode]);
 
   // Keep what the long-lived agent callbacks need current (every render).
   useEffect(() => {
@@ -3656,7 +3731,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       )}
 
       {/* Two capabilities, one agent */}
-      <div className="shrink-0 bg-white border-b border-slate-200 px-4 lg:px-6 pt-1.5 flex items-center gap-1.5 text-xs">
+      <div role="tablist" aria-label="Agent mode" className="shrink-0 bg-white border-b border-slate-200 px-4 lg:px-6 pt-1.5 flex items-center gap-1.5 text-xs">
         {(
           [
             ['cobrowse', '1. Co-browse your application'],
@@ -3666,6 +3741,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           <button
             key={m}
             id={`mode-tab-${m}`}
+            role="tab"
+            aria-selected={mode === m}
             onClick={() => setMode(m)}
             className={`px-3 py-1.5 rounded-t-lg font-semibold border border-b-0 ${mode === m ? 'bg-white text-[#582be8] border-slate-300' : 'bg-slate-100 text-slate-500 border-transparent hover:text-slate-700'}`}
           >
@@ -3682,6 +3759,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             {/* Step 1 */}
             <button
               id="step-tab-1"
+              aria-current={activeStep === 1 ? 'step' : undefined}
               onClick={() => goToStep(1)}
               className={`flex items-center gap-2 transition-all whitespace-nowrap ${
                 activeStep === 1 ? 'text-[#582be8] font-bold' : activeStep > 1 ? 'text-emerald-700 font-semibold' : 'text-slate-400'
@@ -3699,6 +3777,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             {/* Step 2 */}
             <button
               id="step-tab-2"
+              aria-current={activeStep === 2 ? 'step' : undefined}
               onClick={() => goToStep(2)}
               className={`flex items-center gap-2 transition-all whitespace-nowrap ${
                 activeStep === 2 ? 'text-[#582be8] font-bold' : activeStep > 2 ? 'text-emerald-700 font-semibold' : 'text-slate-400'
@@ -3716,6 +3795,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             {/* Step 3 */}
             <button
               id="step-tab-3"
+              aria-current={activeStep === 3 ? 'step' : undefined}
               onClick={() => goToStep(3)}
               className={`flex items-center gap-2 transition-all whitespace-nowrap ${
                 activeStep === 3 ? 'text-[#582be8] font-bold' : activeStep > 3 ? 'text-emerald-700 font-semibold' : 'text-slate-400'
@@ -3733,6 +3813,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             {/* Step 4 */}
             <button
               id="step-tab-4"
+              aria-current={activeStep === 4 ? 'step' : undefined}
               onClick={() => goToStep(4)}
               className={`flex items-center gap-2 transition-all whitespace-nowrap ${
                 activeStep === 4 ? 'text-[#582be8] font-bold' : activeStep > 4 ? 'text-emerald-700 font-semibold' : 'text-slate-400'
@@ -3750,6 +3831,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             {/* Step 5 */}
             <button
               id="step-tab-5"
+              aria-current={activeStep === 5 ? 'step' : undefined}
               onClick={() => goToStep(5)}
               className={`flex items-center gap-2 transition-all whitespace-nowrap ${
                 activeStep === 5 ? 'text-[#582be8] font-bold' : 'text-slate-400'
@@ -3906,6 +3988,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 </div>
                 <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto shrink-0">
                   <button
+                    id="button-sample-pan"
                     type="button"
                     onClick={() => handleRunSampleKycOcr('pan')}
                     className="flex-1 sm:flex-none px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
@@ -3914,6 +3997,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     <span>Sample PAN Card</span>
                   </button>
                   <button
+                    id="button-sample-aadhaar"
                     type="button"
                     onClick={() => handleRunSampleKycOcr('aadhaar')}
                     className="flex-1 sm:flex-none px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
@@ -3922,6 +4006,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     <span>Masked Aadhaar</span>
                   </button>
                   <button
+                    id="button-sample-salary-slip"
                     type="button"
                     onClick={() => handleRunSampleKycOcr('salary-slip')}
                     className="flex-1 sm:flex-none px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
@@ -5447,13 +5532,50 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 <div id="card-esign" className={`p-4 rounded-xl border space-y-3 ${esignValid ? 'border-emerald-300 bg-emerald-50/50' : 'border-slate-200 bg-white'}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-bold text-slate-900">1. E-sign your proposal {esignValid ? '✓' : ''}</h3>
-                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800">Demo e-sign: no Aadhaar OTP, not legally binding</span>
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800">Demo e-sign: simulated OTP, not legally binding</span>
                   </div>
                   {esignValid ? (
                     <div className="text-xs text-emerald-900 space-y-1">
                       <div className="font-bold">Signed by {esign.typedName.trim()} on {esign.signedAt ? new Date(esign.signedAt).toLocaleString() : ''}</div>
                       <div className="font-mono text-[11px] break-all text-slate-500">Signature hash: {esign.hash}</div>
-                      <button type="button" onClick={() => setEsign((e) => ({ ...e, signedAt: null, hash: null, fingerprint: null }))} className="underline text-[11px]">Sign again</button>
+                      <button
+                        type="button"
+                        onClick={() => setEsign((e) => ({ ...e, signedAt: null, hash: null, fingerprint: null, otpCode: null, otpInput: '', otpError: null }))}
+                        className="underline text-[11px]"
+                      >
+                        Sign again
+                      </button>
+                    </div>
+                  ) : esign.otpCode ? (
+                    <div className="space-y-2">
+                      <p className="text-xs text-slate-700">
+                        Enter the 6-digit code to sign as <strong>{esign.typedName.trim()}</strong>. (Demo: no real SMS, the code was shown in the chat.)
+                      </p>
+                      <div className="flex flex-wrap items-end gap-3">
+                        <div>
+                          <label htmlFor="field-esign-otp" className="text-[11px] font-semibold text-slate-700 block mb-1">
+                            One-time code
+                          </label>
+                          <input
+                            id="field-esign-otp"
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            value={esign.otpInput}
+                            onChange={(e) => setEsign((s2) => ({ ...s2, otpInput: e.target.value.replace(/\D/g, ''), otpError: null }))}
+                            onKeyDown={(e) => e.key === 'Enter' && verifyEsignOtp()}
+                            className="w-28 px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 font-mono tracking-widest"
+                            aria-label="One-time code to e-sign"
+                          />
+                        </div>
+                        <button type="button" onClick={verifyEsignOtp} className="px-5 py-2.5 rounded-xl bg-[#582be8] hover:bg-[#481dd4] text-white font-bold text-xs">
+                          Verify &amp; sign
+                        </button>
+                        <button type="button" onClick={requestEsignOtp} className="text-[11px] underline text-slate-600">
+                          Resend code
+                        </button>
+                      </div>
+                      {esign.otpError && <p className="text-xs text-red-600 font-medium">{esign.otpError}</p>}
                     </div>
                   ) : (
                     <>
@@ -5476,7 +5598,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                             <div className="mt-1 text-xl text-slate-800" style={{ fontFamily: '"Snell Roundhand","Brush Script MT",cursive' }}>{esign.typedName}</div>
                           )}
                         </div>
-                        <button type="button" onClick={signProposal} className="px-5 py-2.5 rounded-xl bg-[#582be8] hover:bg-[#481dd4] text-white font-bold text-xs">Sign (demo)</button>
+                        <button type="button" onClick={requestEsignOtp} className="px-5 py-2.5 rounded-xl bg-[#582be8] hover:bg-[#481dd4] text-white font-bold text-xs">Send code &amp; sign (demo)</button>
                       </div>
                       {esign.error && <p className="text-xs text-red-600 font-medium">{esign.error}</p>}
                     </>
@@ -6187,8 +6309,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       {/* 6. Meta Multimodal Architecture & Video Pipeline Inspector Modal */}
       {showArchInspector && (
         <div className="fixed inset-0 z-[99999] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-sm border border-purple-200 flex flex-col">
-            
+          <div role="dialog" aria-modal="true" aria-labelledby="arch-inspector-title" className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-sm border border-purple-200 flex flex-col">
+
             {/* Modal Header */}
             <div className="p-6 bg-[#180d40] text-white rounded-t-3xl flex items-center justify-between border-b border-purple-900">
               <div className="flex items-center gap-3">
@@ -6196,12 +6318,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   OB
                 </div>
                 <div>
-                  <h3 className="text-base font-bold">{wording('architectureTitle')}</h3>
+                  <h3 id="arch-inspector-title" className="text-base font-bold">{wording('architectureTitle')}</h3>
                   <p className="text-xs text-purple-300">Real-Time Screen/Video Feed Perception & Dual-Cursor Pipeline</p>
                 </div>
               </div>
               <button
                 onClick={() => setShowArchInspector(false)}
+                aria-label="Close architecture inspector"
                 className="size-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center font-bold text-sm transition-all"
               >
                 ✕
@@ -6304,17 +6427,18 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       {/* Feature 2: Interactive Policy Evidence Drawer (Visual Grounding Proof) */}
       {showEvidenceDrawer && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end transition-opacity">
-          <div className="w-full max-w-xl bg-white h-full shadow-sm flex flex-col p-6 overflow-y-auto animate-in slide-in-from-right duration-200">
+          <div role="dialog" aria-modal="true" aria-labelledby="evidence-drawer-title" className="w-full max-w-xl bg-white h-full shadow-sm flex flex-col p-6 overflow-y-auto animate-in slide-in-from-right duration-200">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200">
               <div className="flex items-center gap-2.5">
                 <span className="text-2xl"></span>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-950">Official Policy Evidence Viewer</h3>
+                  <h3 id="evidence-drawer-title" className="text-sm font-bold text-slate-950">Official Policy Evidence Viewer</h3>
                   <p className="text-[11px] text-slate-500 tabular-nums">Demo product, not a registered plan • NexaSure Flexi Shield</p>
                 </div>
               </div>
               <button
                 onClick={() => setShowEvidenceDrawer(false)}
+                aria-label="Close policy evidence viewer"
                 className="size-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center transition-all"
               >
                 ✕
@@ -6433,17 +6557,18 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
       {showAuditCertModal && auditCertData && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl bg-white rounded-3xl shadow-sm border border-slate-200 p-6 flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+          <div role="dialog" aria-modal="true" aria-labelledby="audit-cert-title" className="w-full max-w-2xl bg-white rounded-3xl shadow-sm border border-slate-200 p-6 flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2.5">
                 <span className="text-2xl"></span>
                 <div>
-                  <h3 className="text-base font-bold text-slate-950">Application Guardian Audit Certificate</h3>
+                  <h3 id="audit-cert-title" className="text-base font-bold text-slate-950">Application Guardian Audit Certificate</h3>
                   <p className="text-xs text-slate-500 tabular-nums">Legal Non-Repudiation & Transparency Record</p>
                 </div>
               </div>
               <button
                 onClick={() => setShowAuditCertModal(false)}
+                aria-label="Close audit certificate"
                 className="size-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center transition-all"
               >
                 ✕
@@ -6506,15 +6631,15 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       {/* Feature 6: Statutory Terms & Conditions Interactive Drawer */}
       {showTermsDrawer && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end transition-opacity">
-          <div className="w-full max-w-2xl bg-white h-full shadow-sm flex flex-col overflow-hidden animate-in slide-in-from-right duration-200">
+          <div role="dialog" aria-modal="true" aria-labelledby="terms-drawer-title" className="w-full max-w-2xl bg-white h-full shadow-sm flex flex-col overflow-hidden animate-in slide-in-from-right duration-200">
             {/* Header */}
             <div className="p-5 border-b border-slate-200 bg-gradient-to-r from-blue-900 via-indigo-900 to-[#180d40] text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="size-9 rounded-xl bg-blue-600/80 flex items-center justify-center text-lg shadow-sm border border-blue-400/30">
-                  
+
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <h3 id="terms-drawer-title" className="text-sm font-bold text-white flex items-center gap-2">
                     <span>Statutory Terms & Conditions (T&C)</span>
                     <span className="text-[11px] tabular-nums px-2 py-0.5 rounded-lg bg-blue-500/30 text-blue-200 border border-blue-400/40">
                       Demo product</span>
@@ -6524,6 +6649,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               </div>
               <button
                 onClick={() => setShowTermsDrawer(false)}
+                aria-label="Close terms and conditions"
                 className="size-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-sm font-bold transition-all"
               >
                 ✕
@@ -6544,6 +6670,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 {termsSearchQuery && (
                   <button
                     onClick={() => setTermsSearchQuery('')}
+                    aria-label="Clear search"
                     className="absolute right-3 top-2.5 text-xs text-slate-400 hover:text-slate-600"
                   >
                     ✕
