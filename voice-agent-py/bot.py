@@ -141,6 +141,7 @@ WELCOME = {
 def build_vertex_processors(settings: Settings, session: SessionState, *, sample_rate_out: int = AUDIO_OUT_RATE):
     """MODEL_PROVIDER=vertex: one Gemini Live service does the hearing, the speaking and the typed actions (as
     function calls). Returns the same tuple shape as the Meta path with stt, tts, injector and ack set to None."""
+    from pipecat.services.google.gemini_live.llm import GeminiVADParams, StartSensitivity
     from pipecat.services.google.gemini_live.vertex.llm import GeminiLiveVertexLLMService
 
     LiveService = live_service_class()  # pipecat's service, plus appended messages that carry the screenshot
@@ -162,6 +163,12 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
             # A reply that never ends (seen in Hindi: audio streamed for 90 s with no turn_complete) blocks every later
             # question, because the pipeline keeps the bot 'speaking' until the turn completes. The cap ends it at the model.
             max_tokens=settings.vertex_live_max_tokens,
+            # Turn detection is server-side (Gemini Live's own VAD; see the note on `aggregators` below) with no local
+            # echo-blip guard like the Meta/Silero path has. Reported live (16 Nov): the bot's own voice cuts off
+            # mid-word, consistent with the server's default start-of-speech sensitivity treating a brief noise or
+            # speaker bleed as the customer barging in. LOW requires clearer, more confident speech before it ends
+            # the bot's turn, trading a little barge-in responsiveness for not truncating the bot mid-sentence.
+            vad=GeminiVADParams(start_sensitivity=StartSensitivity.START_SENSITIVITY_LOW),
         ),
         # The welcome line is sent by bot.py (auto_welcome) or by the web app; the model must not greet on its own.
         inference_on_context_initialization=False,
