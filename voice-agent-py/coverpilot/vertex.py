@@ -773,12 +773,49 @@ def live_credentials() -> Any:
     """The credentials prepared by prepare_live_credentials, or None before the first call."""
     return _live_credentials
 
+ECHO_GUARD_GRACE_S = 1.5  # only a bot reply's opening seconds, when its own echo is freshest and least settled
+
+
+def should_suppress_echo_interruption(*, local_vad_speaking: bool, reply_started_at: float | None, now: float, grace_s: float = ECHO_GUARD_GRACE_S) -> bool:
+    """Whether to distrust Gemini's own "interrupted" signal as the bot's own echo, not the customer.
+
+    Gemini Live decides server-side when audio it receives means the customer is talking, and raises the
+    interruption itself; pipecat's own docs note this is not "broadly reliable" and nothing client-side
+    normally cross-checks it (see the comment above the aggregator this feeds). Live (16 Nov 2026): the
+    bot's own voice from the speakers, picked back up by the mic, got read as the customer and cut a reply
+    off mid-word within its first second.
+
+    Deliberately narrow, to bound the cost of being wrong in the other direction (suppressing a customer
+    who really did interrupt): only within `grace_s` of the bot's OWN reply starting -- its own echo is
+    freshest and least settled right then, and a customer interrupting that early is also the rarer case
+    -- and only while local Silero VAD, independently, is not currently confident anyone is speaking. A
+    reply running longer than `grace_s`, or a moment local VAD agrees with Gemini, is never suppressed.
+    """
+    if local_vad_speaking or reply_started_at is None:
+        return False
+    return (now - reply_started_at) < grace_s
+
+
 def live_service_class() -> Any:
     """The Live service with one addition: an appended message may carry an image next to its text (the screenshot).
     Pipecat's append sends text only, so such a message is sent here as a client-content turn with an inline image."""
     from pipecat.services.google.gemini_live.vertex.llm import GeminiLiveVertexLLMService
+    from pipecat.frames.frames import VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame
 
     class CoverPilotLiveService(GeminiLiveVertexLLMService):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self._local_vad_speaking = False
+            self._echo_guard_reply_started_at: float | None = None
+            self.echo_guard_suppressed = 0  # how many interruptions this session's echo guard caught (tests, logs)
+
+        async def process_frame(self, frame: Any, direction: FrameDirection) -> None:
+            if isinstance(frame, VADUserStartedSpeakingFrame):
+                self._local_vad_speaking = True
+            elif isinstance(frame, VADUserStoppedSpeakingFrame):
+                self._local_vad_speaking = False
+            await super().process_frame(frame, direction)
+
         @staticmethod
         def _get_credentials(credentials: Any, credentials_path: Any) -> Any:
             # Prepared off the loop by prepare_live_credentials(); pipecat's own path refreshes synchronously.
@@ -788,6 +825,18 @@ def live_service_class() -> Any:
             return GeminiLiveVertexLLMService._get_credentials(credentials, credentials_path)
 
         async def _handle_server_message(self, message: Any) -> None:
+            sc = getattr(message, "server_content", None)
+            has_audio = bool(sc and sc.model_turn and any(getattr(p, "inline_data", None) for p in (sc.model_turn.parts or [])))
+            if has_audio and self._echo_guard_reply_started_at is None:
+                self._echo_guard_reply_started_at = time.monotonic()
+            if sc is not None and sc.interrupted and should_suppress_echo_interruption(
+                local_vad_speaking=self._local_vad_speaking, reply_started_at=self._echo_guard_reply_started_at, now=time.monotonic()
+            ):
+                self.echo_guard_suppressed += 1
+                logger.info(f"[echo-guard] suppressed a Gemini-side interruption within {ECHO_GUARD_GRACE_S}s of the reply starting; local VAD disagreed")
+                sc.interrupted = False
+            if sc is not None and (sc.turn_complete or sc.interrupted):
+                self._echo_guard_reply_started_at = None
             if os.getenv("DEBUG_LIVE_MESSAGES") == "1":
                 sc = getattr(message, "server_content", None)
                 parts = []

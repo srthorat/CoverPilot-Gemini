@@ -178,13 +178,27 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
     llm._coverpilot_role = role  # the role it was built for; apply_role skips a switch to the same role
     # The context carries the conversation for the aggregators and the presenter; the Live service keeps its own.
     context = LLMContext(seed_messages(session, system))  # system prompt, plus memory and the turns before a pause
-    # Turn detection and barge-in are Gemini Live's: audio streams to the model continuously and its server-side VAD
-    # ends the turn and raises the interruption. No local Silero VAD on this path (it would only second-guess the server).
+    # Turn detection and barge-in are Gemini Live's: audio streams to the model continuously and its own
+    # server-side VAD ends the turn and raises the interruption -- pipecat's own docs confirm this is not
+    # gated by anything client-side (GeminiLiveLLMService._handle_server_message: "the service triggers
+    # interruptions... it does not emit UserStarted/StoppedSpeakingFrames, as the Gemini Live API does not
+    # give us broadly reliable signals"). ExternalUserTurnStrategies keeps that the same here, and avoids
+    # pipecat's default strategies loading a Smart Turn ONNX model for every session (0.3 s on the event
+    # loop, two inference sessions kept alive) that nothing here would use, since VertexTurnTracker already
+    # records turns independently for memory and history.
+    #
+    # The local Silero VAD below does NOT gate that -- it can't, the interruption fires in
+    # CoverPilotLiveService._handle_server_message before any aggregator sees the message. It exists only
+    # so CoverPilotLiveService can cross-check Gemini's signal against a second, local opinion: live (16 Nov
+    # 2026) the bot's own voice from the speakers got misheard as the customer and cut its own reply off
+    # mid-word ("Welcome" then silence) within the first second. See the echo guard in vertex.py.
     aggregators = LLMContextAggregatorPair(
         context,
-        # Turn detection is Gemini Live's; without this pipecat's default strategies load a Smart Turn ONNX model
-        # for every session (0.3 s on the event loop, two inference sessions kept alive) and never use it.
-        user_params=LLMUserAggregatorParams(empty_user_turn=None, user_turn_strategies=ExternalUserTurnStrategies()),
+        user_params=LLMUserAggregatorParams(
+            empty_user_turn=None,
+            user_turn_strategies=ExternalUserTurnStrategies(),
+            vad_analyzer=SileroVADAnalyzer(params=VADParams(confidence=0.8, start_secs=0.4, stop_secs=0.2, min_volume=0.6)),
+        ),
     )
     verifier = WonderVerifier(session, settings)
     session.llm_model = settings.vertex_model_live

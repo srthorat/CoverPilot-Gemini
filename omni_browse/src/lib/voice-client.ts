@@ -13,6 +13,30 @@ import { isHarmlessAudioNote } from './agent-error';
 import { SmallWebRTCTransport } from '@pipecat-ai/small-webrtc-transport';
 import { agentIsBusy, isBusyError, VOICE_BUSY_MESSAGE } from './voice-busy';
 
+// @pipecat-ai/small-webrtc-transport calls getUserMedia({audio: true}) with no explicit constraints
+// (confirmed by reading its bundled dist/index.js -- there is no public option to add any), leaving
+// echo cancellation to whatever the browser defaults to for a bare `audio: true` request. That default
+// is usually on, but reported live (16 Nov 2026) as not reliably enough: the bot's own voice from the
+// speakers got picked back up and misread as the customer talking, cutting replies off mid-word and
+// occasionally looping. This patches the one browser API the SDK calls, so every mic request this app
+// makes explicitly asks for echo cancellation, noise suppression and auto gain, rather than relying on
+// a default that is not under our control. Headphones remain the only complete fix (no acoustic path to
+// cancel in the first place); this narrows how bad it gets on speakers.
+let micConstraintsPatched = false;
+function patchMicConstraintsForEchoCancellation() {
+  if (micConstraintsPatched || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
+  micConstraintsPatched = true;
+  const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = (constraints?: MediaStreamConstraints) => {
+    if (!constraints?.audio) return original(constraints);
+    const requested = constraints.audio === true ? {} : { ...(constraints.audio as MediaTrackConstraints) };
+    return original({
+      ...constraints,
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...requested },
+    });
+  };
+}
+
 export type AgentState = 'listening' | 'thinking' | 'speaking';
 
 export type AgentEvent =
@@ -168,6 +192,7 @@ export class VoiceAgentClient {
 
   async start(): Promise<void> {
     this.stopped = false;
+    patchMicConstraintsForEchoCancellation();
     // Say so before asking for the microphone or opening a connection when the agent is full.
     if (await agentIsBusy(VOICE_AGENT_OFFER_URL)) throw new Error(VOICE_BUSY_MESSAGE);
     const iceServers = await fetchIceServers();
