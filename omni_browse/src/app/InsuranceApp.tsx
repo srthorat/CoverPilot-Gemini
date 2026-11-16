@@ -2250,10 +2250,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           time: stampNow(),
         },
       ]);
+      // Named here so the agent's own next reply does not re-ask for a field this scan already filled
+      // (Vertex has no separate TTS: this line is a model generation too, so it needs the full picture).
+      const filledLabels = [f.fullName && 'name', f.dob && 'date of birth', f.gender && 'gender', f.pincode && 'PIN code', f.city && 'city'].filter(Boolean) as string[];
+      const filledPhrase = filledLabels.length ? ` Already filled from it: ${filledLabels.join(', ')}.` : '';
       const voice =
         selectedLanguage === 'hi'
           ? `आपके ${type === 'pan' ? 'पैन' : 'आधार'} कार्ड की निजी जानकारी आपके डिवाइस पर छिपा दी गई और म्यूज़ स्पार्क ने बाकी विवरण पढ़ लिया है। मैं फॉर्म भर रहा हूँ।`
-          : `The private regions of your ${label} card were hidden in your browser before ${roleLabel('agent')} read the rest${f.fullName ? ` for ${f.fullName}` : ''}. Populating the form now.${uploadUrl ? ` Please type your ${label} number in Identity records, it was hidden before reading.` : ''}`;
+          : `The private regions of your ${label} card were hidden in your browser before ${roleLabel('agent')} read the rest${f.fullName ? ` for ${f.fullName}` : ''}. Populating the form now.${filledPhrase}${uploadUrl ? ` Please type your ${label} number in Identity records, it was hidden before reading.` : ''}`;
       speakText(voice, selectedLanguage);
       const gender = f.gender ? (/^m/i.test(f.gender) ? 'Male' : /^f/i.test(f.gender) ? 'Female' : '') : '';
       glideAgentCursorToElement(type === 'pan' ? 'field-full-name' : 'field-city', `Populate ${label} OCR fields`, () => {
