@@ -447,22 +447,28 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
         else:
             await task.queue_frames([frame])
 
-    async def speak(text: str, *, greeting: bool = False) -> None:
+    async def speak(text: str, *, greeting: bool = False, natural: bool = False) -> None:
         """Say something the application decided (welcome line, a correction, the web app's 'speak'). Meta: the TTS
         service reads it. Vertex: there is no TTS service, so the Live model is asked to say it: a scripted line
-        like this is a few seconds of audio, so the turn guard gets a much tighter runaway limit than an
+        like this is a few seconds of audio, so a pure greeting gets a much tighter runaway limit than an
         open-ended conversational reply (seen live 16 Nov 2026: a welcome-back line, sent alongside rich prior-turn
         context, ran for the full 40s before the guard cut it, leaving the customer with nothing after the greeting).
 
-        A greeting uses convey_note, not say_note: live 16 Nov 2026, the plain connect-time welcome (no prior
-        context, nothing unusual about the turn) still cut off mid-word under say_note's verbatim mandate.
-        convey_note asks for the same information as an open request instead, the way every other reply in
-        this conversation already works, rather than fighting the model's own turn-taking with "recite this
+        Only a greeting tightens the guard, not every natural-phrased line: a mid-session announcement (e.g. a
+        role-switch introduction) can arrive batched with an already-pending customer question -- seen live 16
+        Nov 2026, running the acceptance suite: the Guardian intro and the customer's next question arrived
+        together during the role-switch reconnect, and the 12s limit meant for the short intro alone cut off the
+        real answer mid-word. The default (40s) budget covers a reply that turns out to carry both.
+
+        greeting and natural both use convey_note, not say_note: live 16 Nov 2026, the plain connect-time welcome
+        (no prior context, nothing unusual about the turn) still cut off mid-word under say_note's verbatim
+        mandate. convey_note asks for the same information as an open request instead, the way every other reply
+        in this conversation already works, rather than fighting the model's own turn-taking with "recite this
         exactly"."""
         if vertex:
-            if guard is not None:
+            if guard is not None and greeting:
                 guard.expect_short_reply(12.0)
-            await send_to_model((convey_note if greeting else say_note)(text[:1200]))
+            await send_to_model((convey_note if greeting or natural else say_note)(text[:1200]))
         else:
             await task.queue_frames([TTSSpeakFrame(text=text[:1200])])
 
@@ -597,7 +603,11 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                     # not arrived yet: a welcome on top of an answer is never wanted.
                     logger.info("[speak] greeting dropped: the customer already asked something in this session")
                 elif text:
-                    await speak(text, greeting=bool(data.get("greeting")))
+                    # natural: a scripted announcement (e.g. a role-switch introduction) phrased in the model's own
+                    # words, same as a greeting, but never dropped for "the customer already asked something" (that
+                    # is expected the moment a role switch happens mid-session) and never given the tight runaway
+                    # limit (it can land batched with an already-pending customer question; see speak()).
+                    await speak(text, greeting=bool(data.get("greeting")), natural=bool(data.get("natural")))
             elif kind == "set_voice":
                 if data.get("persona") in PERSONAS:
                     session.persona = data["persona"]

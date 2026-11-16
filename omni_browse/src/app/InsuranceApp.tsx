@@ -657,7 +657,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   // Spoken output is Google Cloud TTS everywhere. While the agent session is live, client
   // lines (welcome, field guidance) go through the agent's audio queue so the server knows
   // the bot is talking and mutes the mic; before the session exists they use /api/tts.
-  const speakText = (text: string, lang: 'en' | 'hi' | 'mr', onEnd?: () => void) => {
+  const speakText = (text: string, lang: 'en' | 'hi' | 'mr', onEnd?: () => void, opts?: { natural?: boolean }) => {
     if (typeof window === 'undefined') return;
     const clean = cleanSpokenText(text);
     if (!clean) {
@@ -666,7 +666,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     }
     const agent = agentRef.current;
     if (agent && agent.isOpen) {
-      agent.speakLocal(clean, lang);
+      agent.speakLocal(clean, lang, opts?.natural ? { natural: true } : {});
       onEnd?.();
       return;
     }
@@ -3135,7 +3135,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           ? "I'm Integrity Guardian, the independent reviewer. I explain your policy document and flag anything worth querying. I never change your application."
           : 'Back with the co-browsing agent. Tell me what to fill in next.';
       setChatMessages((prev) => [...prev, { sender: 'agent', text: line, time: stampNow() }]);
-      speakText(line, selectedLanguage);
+      speakText(line, selectedLanguage, undefined, { natural: true });
     }
     introducedModeRef.current = mode;
     // eslint-disable-next-line react-hooks/exhaustive-deps
