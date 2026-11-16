@@ -81,6 +81,7 @@ const WORDING = {
     vertex: 'Real-time video privacy filter, Gemini 3.5 Flash-Lite locator (blinds Aadhaar/PAN)',
   },
   locatorModels: { meta: "Meta's locator models", vertex: 'the Gemini locator model' },
+  readerModel: { meta: 'Meta', vertex: 'Gemini' },
   siteDescriptionTail: { meta: 'built on the Meta Model API.', vertex: 'built on Gemini models on Google Vertex AI.' },
 } as const;
 

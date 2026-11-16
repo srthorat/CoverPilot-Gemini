@@ -3900,7 +3900,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         Original stays in your browser</span>
                     </div>
                     <p className="text-[11px] text-slate-600 line-clamp-2">
-                      Only blurred copies, where text is unreadable, go to Meta's locator models. Photo, signature, QR code and ID numbers are then pixelated in your browser, so the reading model never sees them. Name and date of birth stay readable.
+                      Only blurred copies, where text is unreadable, go to {wording('locatorModels')}. Photo, signature, QR code and ID numbers are then pixelated in your browser, so the reading model never sees them. Name and date of birth stay readable.
                     </p>
                   </div>
                 </div>
@@ -6278,7 +6278,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   </div>
                   <ul className="list-disc pl-4 space-y-1 text-slate-300 text-[11px] font-sans pt-1">
                     <li><strong>What the model receives:</strong> the form values as JSON, a reduced-size picture of the form (identity-number fields left out), and only the passages that match your question. Aadhaar, PAN and mobile numbers you type are never sent.</li>
-                    <li><strong>Documents:</strong> the original stays in your browser. Only heavily blurred copies, where text cannot be read, go to {wording('locatorModels')}; the reader then gets the image with those areas pixelated. Name, date of birth, address and PIN stay readable on that image and do go to Meta.</li>
+                    <li><strong>Documents:</strong> the original stays in your browser. Only heavily blurred copies, where text cannot be read, go to {wording('locatorModels')}; the reader then gets the image with those areas pixelated. Name, date of birth, address and PIN stay readable on that image and do go to {wording('readerModel')}.</li>
                     <li><strong>Two agents:</strong> the co-browsing agent fills the application; Integrity Guardian reviews the proposed policy with its own prompt, knowledge base and voice and never changes the application.</li>
                     <li><strong>Your control:</strong> pause sharing or revoke control at any time (ESC); you make the declarations, sign and pay yourself.</li>
                   </ul>
