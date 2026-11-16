@@ -18,6 +18,22 @@ if [ ! -d omni_browse/node_modules ]; then
   exit 1
 fi
 
+# A shell profile's own GOOGLE_APPLICATION_CREDENTIALS (for some other project) silently wins over
+# omni_browse/.env.local's: bot.py loads that file with override=False, so whatever the shell already
+# has set stays set. Caught live (16 Nov 2026): Vertex auth failed with a permission error because the
+# live session was authenticating as an unrelated project's service account the whole time. If the one
+# already in the environment isn't this project's, drop it so .env.local's own value is the one that
+# actually gets used; an explicit `GOOGLE_APPLICATION_CREDENTIALS=... ./run-local.sh` for this project
+# is left alone.
+if [ -n "${GOOGLE_APPLICATION_CREDENTIALS:-}" ] && [ -f "$GOOGLE_APPLICATION_CREDENTIALS" ]; then
+  sa_project="$("$PY" -c "import json,sys; print(json.load(open(sys.argv[1])).get('project_id',''))" "$GOOGLE_APPLICATION_CREDENTIALS" 2>/dev/null || true)"
+  want_project="$(grep -m1 '^GOOGLE_CLOUD_PROJECT=' omni_browse/.env.local 2>/dev/null | cut -d= -f2-)"
+  if [ -n "$want_project" ] && [ "$sa_project" != "$want_project" ]; then
+    echo "Ignoring GOOGLE_APPLICATION_CREDENTIALS from your shell (project '$sa_project', this project needs '$want_project'); using omni_browse/.env.local instead." >&2
+    unset GOOGLE_APPLICATION_CREDENTIALS
+  fi
+fi
+
 cleanup() { kill 0 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
 
