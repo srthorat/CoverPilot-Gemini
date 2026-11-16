@@ -188,7 +188,7 @@ test('REHEARSAL The 3-minute flow in support/docs/DEMO_SCRIPT.md, start to finis
       await page.getByRole('button', { name: /Continue to Step 2|Step 2/i }).first().click().catch(() => {});
       const tier = page.locator('#cover-tier-1cr');
       if (await tier.count()) await tier.click();
-      await page.getByRole('button', { name: /Integrity Guardian: review/ }).click();
+      await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
       await page.getByRole('button', { name: 'Review again' }).click();
       await expect(page.getByText(/Reviews: #1 \d+ issues? → #2 \d+ issues?/)).toBeVisible({ timeout: 120_000 });
     });

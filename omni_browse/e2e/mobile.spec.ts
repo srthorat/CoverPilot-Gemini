@@ -66,7 +66,7 @@ for (const phone of PHONES) {
       await gateBtn.click();
       await expect(page.getByRole('heading', { name: /Step 2/ }).first()).toBeVisible({ timeout: 15_000 });
       await note('Step 2');
-      await page.getByRole('button', { name: /Integrity Guardian: review/ }).click();
+      await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
       await page.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
       await expect(page.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 40_000 });
       await note('Guardian before review');

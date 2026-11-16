@@ -55,7 +55,7 @@ test('A11Y-01 Axe scan of the choice screen, Step 1, the gate message, Steps 2 t
     await scan(page, 'Terms drawer');
     await page.getByRole('button', { name: 'Close Drawer' }).click();
   }
-  await page.getByRole('button', { name: /Integrity Guardian: review/ }).click();
+  await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
   await page.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
   await expect(page.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 40_000 });
   await scan(page, 'Guardian (document loaded)');

@@ -44,7 +44,7 @@ test('GUARDIAN loop: every run shows its findings, or says clearly why not', asy
         await page.waitForTimeout(2000);
       }
       await page.locator('#field-full-name input').fill('Priya Sharma'); // gives the application content, so it is compared
-      await page.getByRole('button', { name: /Integrity Guardian: review/ }).click();
+      await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
       await page.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
       await expect(page.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 30_000 });
       const clickedAt = Date.now();

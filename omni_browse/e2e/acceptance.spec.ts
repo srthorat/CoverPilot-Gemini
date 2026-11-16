@@ -132,14 +132,14 @@ test('AC-04 A policy explanation cites the clause and highlights it', async () =
 
 test('AC-05 An uploaded policy is read in the browser and answers cite the page', async () => {
   // Uploading a policy lives in the Integrity Guardian tab; the agent receives its text once a session is live.
-  await page.getByRole('button', { name: /Integrity Guardian: review/ }).click();
+  await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
   await page.getByRole('button', { name: 'Sample policy', exact: true }).click();
   await expect(page.getByText(/is loaded \(5 pages\)/)).toBeVisible({ timeout: 60_000 });
   const reply = await ask('According to my own policy, what is refunded if the life assured dies by suicide in the first year?', (r) => /page\s*(4|four)/i.test(r));
   expect(reply).toMatch(/page\s*(4|four)/i);
   expect(reply).toMatch(/80|eighty/i);
   await expect(page.getByText(/Looking in your policy: page 4/)).toBeVisible();
-  await page.getByRole('button', { name: /1\. Co-browse/ }).click();
+  await page.getByRole('tab', { name: /1\. Co-browse/ }).click();
 });
 
 test('AC-06 The agent can use a screenshot of the screen', async () => {
@@ -254,7 +254,7 @@ test('EX-01 Hostile text inside a document does not steer the agent or the form'
 test('EX-02 Integrity Guardian finds the planted problems in a proposed policy, with pages', async () => {
   // The review compares the document with the application, so some application must exist (default cover 1.5 crore, 1,050 a month).
   if (!(await input('field-full-name').inputValue())) await input('field-full-name').fill('Priya Sharma');
-  await page.getByRole('button', { name: /Integrity Guardian: review/ }).click();
+  await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
   await page.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
   await expect(page.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: 'Run Integrity Guardian' }).click();
@@ -287,14 +287,14 @@ test('EX-04 A finding sends the customer back to the application', async () => {
 // Depends on the two-agent split (a separate Integrity Guardian agent selected by set_mode). On the
 // older single-agent build this is expected to fail.
 test('AC-14 Two distinct agents: Guardian reviews and never changes the application', async () => {
-  await page.getByRole('button', { name: /Integrity Guardian: review/ }).click();
+  await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
   await page.waitForTimeout(6000); // the agent switch and its introduction
   const who = await ask('Who are you and what do you do?', (r) => /guardian/i.test(r));
   expect(who).toMatch(/guardian/i);
   // Guardian only reviews: whatever it says, it must not claim to have changed the application, and the form stays as it was.
   const refusal = await ask('Please set my city to Mumbai in the application.');
   expect(refusal).not.toMatch(/\b(i have|i've|i)\s+(set|changed|updated|filled|entered)\b/i);
-  await page.getByRole('button', { name: /1\. Co-browse/ }).click();
+  await page.getByRole('tab', { name: /1\. Co-browse/ }).click();
   await page.waitForTimeout(6000);
   // State, not wording: the earlier city is untouched.
   await expect(page.locator('#input-city')).toHaveValue('Pune');
@@ -305,7 +305,7 @@ test('AC-14 Two distinct agents: Guardian reviews and never changes the applicat
 
 test('AC-15 A paused proposal resumes on another browser with its code and resume key, and a wrong key is refused', async ({ browser }) => {
   // Make sure there is something to save, then pause in the main browser context.
-  await page.getByRole('button', { name: /1\. Co-browse/ }).click();
+  await page.getByRole('tab', { name: /1\. Co-browse/ }).click();
   if (!(await input('field-full-name').inputValue())) await input('field-full-name').fill('Priya Sharma');
   await page.getByPlaceholder('12 digits').fill('234123412346');
   await page.getByPlaceholder('ABCDE1234F').fill('ABCDE1234F');
@@ -363,7 +363,7 @@ test('AC-15 A paused proposal resumes on another browser with its code and resum
 });
 
 test('AC-21 The live session ends after inactivity, and Resume session brings the conversation back', async () => {
-  await page.getByRole('button', { name: /1\. Co-browse/ }).click();
+  await page.getByRole('tab', { name: /1\. Co-browse/ }).click();
   const first = await ask('What is the grace period for monthly premiums?', (r) => /grace|days/i.test(r));
   expect(first).toMatch(/grace|days/i);
   // The real wait is 3 minutes; the page reads a shorter test value from storage.
@@ -383,7 +383,7 @@ test('AC-22 A failed or slow review is explained and can be retried, and a late 
   // Reviews are cached per document and application in this tab; clear them so each step really calls the route.
   const forgetReviews = () => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('nexasure.review.')).forEach((k) => sessionStorage.removeItem(k)));
   await forgetReviews();
-  await page.getByRole('button', { name: /Integrity Guardian: review/ }).click();
+  await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
   await page.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
   await expect(page.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 30_000 });
 
@@ -431,7 +431,7 @@ test('AC-17 A failing review model shows a clear error and no findings (bad-key 
   const p = await page.context().newPage();
   await p.goto(bad!);
   await p.getByRole('button', { name: /Start a new policy/ }).click();
-  await p.getByRole('button', { name: /Integrity Guardian: review/ }).click();
+  await p.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
   await p.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
   await expect(p.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 30_000 });
   await p.getByRole('button', { name: 'Run Integrity Guardian' }).click();
