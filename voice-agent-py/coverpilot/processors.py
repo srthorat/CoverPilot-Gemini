@@ -655,6 +655,8 @@ class LiveTurnGuard(FrameProcessor):
         self._silence_s = silence_s
         self._on_release = on_release  # resets the Live service's 'responding' flag so the next reply gets a start frame
         self._max_reply_s = max_reply_s
+        self._next_max_reply_s: float | None = None  # one-shot override, consumed when the next reply starts
+        self._current_max_reply_s = max_reply_s
         self._on_runaway = on_runaway
         self._speaking = False
         self._last_audio = 0.0
@@ -669,6 +671,12 @@ class LiveTurnGuard(FrameProcessor):
         """True while reply audio is flowing and the turn has not completed (bot.py drops a late greeting on it)."""
         return self._speaking
 
+    def expect_short_reply(self, max_s: float) -> None:
+        """A scripted line (a greeting, a judge's rejection reason) is a few seconds of audio, never minutes: the
+        caller knows this before asking the model to say it, so the next reply gets a tighter runaway limit than an
+        open-ended conversational one. One-shot: consumed when that reply's first audio frame arrives."""
+        self._next_max_reply_s = max_s
+
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         if isinstance(frame, TTSAudioRawFrame):
@@ -677,6 +685,8 @@ class LiveTurnGuard(FrameProcessor):
                 self._speaking = True
                 self._reply_started = now
                 self._cut_sent = False
+                self._current_max_reply_s = self._next_max_reply_s if self._next_max_reply_s is not None else self._max_reply_s
+                self._next_max_reply_s = None
             self._last_audio = now
             if self._task is None or self._task.done():
                 self._task = asyncio.get_running_loop().create_task(self._watch())
@@ -687,14 +697,14 @@ class LiveTurnGuard(FrameProcessor):
     async def _watch(self) -> None:
         while self._speaking:
             now = time.monotonic()
-            if self._on_runaway is not None and not self._cut_sent and now - self._reply_started >= self._max_reply_s:
+            if self._on_runaway is not None and not self._cut_sent and now - self._reply_started >= self._current_max_reply_s:
                 # The model is still streaming after the time limit (a reply that never ends): ask it to stop. The
                 # server answers with turn_complete, which ends the turn through the normal path.
                 self._cut_sent = True
                 self.cut += 1
-                logger.warning(f"[live] reply still streaming after {self._max_reply_s:.0f}s; asking the model to stop")
+                logger.warning(f"[live] reply still streaming after {self._current_max_reply_s:.0f}s; asking the model to stop")
                 await self._on_runaway()
-            remaining = min(self._silence_s - (now - self._last_audio), max(0.1, self._max_reply_s - (now - self._reply_started)) if not self._cut_sent else self._silence_s)
+            remaining = min(self._silence_s - (now - self._last_audio), max(0.1, self._current_max_reply_s - (now - self._reply_started)) if not self._cut_sent else self._silence_s)
             if remaining > 0:
                 await asyncio.sleep(remaining)
                 continue

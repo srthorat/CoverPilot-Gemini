@@ -528,6 +528,39 @@ def test_live_turn_guard_cuts_a_reply_that_runs_past_the_time_limit():
     assert cuts == [1] and out.count("TTSStoppedFrame") == 1
 
 
+def test_expect_short_reply_tightens_only_the_next_reply_not_the_one_after():
+    from pipecat.frames.frames import TTSAudioRawFrame, TTSStoppedFrame
+
+    from coverpilot.processors import LiveTurnGuard
+
+    async def run():
+        cuts = []
+
+        async def on_runaway():
+            cuts.append(1)
+
+        guard = LiveTurnGuard(silence_s=5.0, max_reply_s=5.0, on_runaway=on_runaway)  # the ordinary reply limit
+        guard.push_frame = lambda frame, direction=FrameDirection.DOWNSTREAM: asyncio.sleep(0)
+        audio = TTSAudioRawFrame(audio=b"\x01\x00" * 160, sample_rate=24000, num_channels=1)
+
+        guard.expect_short_reply(0.3)  # a scripted line: cut much sooner than the 5 s default
+        for _ in range(4):
+            await guard.process_frame(audio, FrameDirection.DOWNSTREAM)
+            await asyncio.sleep(0.1)
+        assert cuts == [1]  # the tightened limit fired
+
+        await guard.process_frame(TTSStoppedFrame(), FrameDirection.DOWNSTREAM)
+        for _ in range(4):  # a second, ordinary reply: well under the 5 s default, well over the one-shot 0.3 s
+            await guard.process_frame(audio, FrameDirection.DOWNSTREAM)
+            await asyncio.sleep(0.1)
+        assert cuts == [1]  # the override was one-shot: this reply was not cut
+        await guard.cleanup()
+        return cuts
+
+    cuts = asyncio.run(run())
+    assert cuts == [1]
+
+
 def test_vertex_text_call_asks_the_flash_model_with_the_judge_client(monkeypatch):
     import coverpilot.vertex as vertex
 

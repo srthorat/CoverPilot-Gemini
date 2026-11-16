@@ -439,8 +439,13 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
 
     async def speak(text: str) -> None:
         """Say something the application decided (welcome line, a correction, the web app's 'speak'). Meta: the TTS
-        service reads it. Vertex: there is no TTS service, so the Live model is asked to say it word for word."""
+        service reads it. Vertex: there is no TTS service, so the Live model is asked to say it word for word: a
+        scripted line like this is a few seconds of audio, so the turn guard gets a much tighter runaway limit than
+        an open-ended conversational reply (seen live 16 Nov 2026: a welcome-back line, sent alongside rich prior-turn
+        context, ran for the full 40s before the guard cut it, leaving the customer with nothing after the greeting)."""
         if vertex:
+            if guard is not None:
+                guard.expect_short_reply(12.0)
             await send_to_model(say_note(text[:1200]))
         else:
             await task.queue_frames([TTSSpeakFrame(text=text[:1200])])
