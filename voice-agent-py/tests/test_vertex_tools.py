@@ -27,6 +27,7 @@ from coverpilot.vertex import (
     guardian_tools,
     language_note,
     normalise_form_action,
+    retry_in_language_note,
     say_note,
 )
 
@@ -248,6 +249,17 @@ def test_convey_note_asks_for_the_gist_not_a_verbatim_script():
     assert "Welcome! I can see your form." in text
     assert "own words" in text and "say this to the customer now, word for word" not in text.lower()
     assert "two short sentences" in text  # keeps the same brevity budget as every other reply
+
+
+def test_retry_in_language_note_asks_for_a_new_answer_not_a_recital():
+    # AC-02 caught this live (16 Nov 2026): routed through say_note, the model recited the correction
+    # instruction itself ("Your last answer was not in Hindi...") instead of actually answering in Hindi.
+    text = retry_in_language_note("hi").messages[0]["content"]
+    assert "answer" in text.lower() and "again" in text.lower()
+    assert "say this to the customer now, word for word" not in text.lower()
+    assert "Hindi" in text
+    assert retry_in_language_note("mr").messages[0]["content"].count("Marathi") == 2
+    assert "English" in retry_in_language_note("en").messages[0]["content"]  # unknown/default falls back to English
 
 
 def test_voices_and_languages_map_to_gemini_names():

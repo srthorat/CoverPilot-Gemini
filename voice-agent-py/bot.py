@@ -104,6 +104,7 @@ from coverpilot.vertex import (
     gemini_language_for,
     gemini_voice_for,
     language_note,
+    retry_in_language_note,
     say_note,
     seed_messages,
     as_tools_schema,
@@ -404,9 +405,10 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
         await task.queue_frames([LLMMessagesAppendFrame(messages=[], run_llm=True)])
 
     async def say_again_in_language():
-        # Vertex: the answer was already spoken; ask the Live model to repeat it in the customer's language.
-        name = {"hi": "Hindi", "mr": "Marathi"}.get(session.reply_lang or session.lang, "English")
-        await send_to_model(say_note(f"Your last answer was not in {name}. Say that answer again, in {name} only."))
+        # Vertex: the answer was already spoken in the wrong language; ask the Live model to answer again, in
+        # the right one. retry_in_language_note, not say_note: say_note's "word for word" mandate had the model
+        # literally recite the correction instruction to the customer instead of answering again (AC-02, 16 Nov).
+        await send_to_model(retry_in_language_note(session.reply_lang or session.lang))
 
     actions._on_language_retry = say_again_in_language if vertex else ask_again_in_language
 

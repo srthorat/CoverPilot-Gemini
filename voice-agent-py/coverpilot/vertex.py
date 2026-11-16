@@ -565,6 +565,18 @@ def language_note(lang: str) -> LLMMessagesAppendFrame:
     return note_frame(f"The customer switched the screen language to {name}. From now on answer only in {name}. Acknowledge in one short sentence in {name}.")
 
 
+def retry_in_language_note(lang: str) -> LLMMessagesAppendFrame:
+    """The last answer came out in the wrong language: ask the model to answer again, not to recite this
+    instruction. Caught live via the AC-02 acceptance test (16 Nov 2026): this used to go through say_note,
+    whose "say this word for word" mandate had the model literally tell the customer "Your last answer was
+    not in Hindi..." instead of actually answering in Hindi."""
+    name = {"hi": "Hindi", "mr": "Marathi"}.get(lang, "English")
+    return note_frame(
+        f"Your last answer was not in {name}. Answer the customer's last question again, with the same "
+        f"information, in {name} only. Do not mention that you are repeating or correcting yourself."
+    )
+
+
 def confirmations_note(screen_state: dict[str, Any] | None) -> str:
     """The confirmations waiting right now, stated for the model (same wording as the Meta prompt tail)."""
     pending = (screen_state or {}).get("pendingApprovals") or []
