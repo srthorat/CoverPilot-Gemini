@@ -6256,10 +6256,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <button
                 data-testid="ask-button"
                 onClick={handleAskAgent}
-                disabled={!userQuery.trim()}
+                disabled={!userQuery.trim() || isConnecting}
+                title={isConnecting ? 'Reconnecting…' : undefined}
                 className="px-3.5 py-2 rounded-xl bg-[#582be8] hover:bg-[#481dd4] disabled:opacity-50 text-white font-bold text-xs transition-all flex items-center gap-1"
               >
-                <span>Ask</span>
+                <span>{isConnecting ? 'Reconnecting…' : 'Ask'}</span>
               </button>
             </div>
 
