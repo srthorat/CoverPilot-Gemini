@@ -544,6 +544,22 @@ def say_note(text: str) -> LLMMessagesAppendFrame:
     )
 
 
+def convey_note(text: str) -> LLMMessagesAppendFrame:
+    """Like say_note, but for a greeting: a "say this word for word" mandate on a multi-sentence line is an
+    unnatural task for a turn-based live model, and the welcome line specifically has run away or cut off
+    mid-word live (16 Nov 2026) even with say_note's anti-elaboration wording. Two independent Gemini Live +
+    Pipecat reference projects (askjohngeorge/askjg-demo-gemini-pcc, srthorat/gemini-live-voice-agent) greet
+    with an open instruction ("introduce yourself, welcome the user") and let the model phrase its own short
+    reply, never a literal script -- that sidesteps the mismatch between "recite this exactly" and the
+    model's own turn-taking instead of fighting it. This keeps the same information but asks for it the way
+    the rest of the conversation already works: a short, natural reply to a request, within the system
+    prompt's own two-sentence budget."""
+    return note_frame(
+        f"Greet the customer now, in its own language: convey this in your own words, briefly, not word for word: {text}\n"
+        "Keep to your normal two short sentences. Do not call any tool or function for this turn."
+    )
+
+
 def language_note(lang: str) -> LLMMessagesAppendFrame:
     name = {"en": "English", "hi": "Hindi", "mr": "Marathi"}.get(lang, "English")
     return note_frame(f"The customer switched the screen language to {name}. From now on answer only in {name}. Acknowledge in one short sentence in {name}.")

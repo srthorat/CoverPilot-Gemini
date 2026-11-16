@@ -100,6 +100,7 @@ from coverpilot.vertex import (
     VertexToolHandlers,
     VertexTurnTracker,
     apply_role,
+    convey_note,
     gemini_language_for,
     gemini_voice_for,
     language_note,
@@ -444,16 +445,22 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
         else:
             await task.queue_frames([frame])
 
-    async def speak(text: str) -> None:
+    async def speak(text: str, *, greeting: bool = False) -> None:
         """Say something the application decided (welcome line, a correction, the web app's 'speak'). Meta: the TTS
-        service reads it. Vertex: there is no TTS service, so the Live model is asked to say it word for word: a
-        scripted line like this is a few seconds of audio, so the turn guard gets a much tighter runaway limit than
-        an open-ended conversational reply (seen live 16 Nov 2026: a welcome-back line, sent alongside rich prior-turn
-        context, ran for the full 40s before the guard cut it, leaving the customer with nothing after the greeting)."""
+        service reads it. Vertex: there is no TTS service, so the Live model is asked to say it: a scripted line
+        like this is a few seconds of audio, so the turn guard gets a much tighter runaway limit than an
+        open-ended conversational reply (seen live 16 Nov 2026: a welcome-back line, sent alongside rich prior-turn
+        context, ran for the full 40s before the guard cut it, leaving the customer with nothing after the greeting).
+
+        A greeting uses convey_note, not say_note: live 16 Nov 2026, the plain connect-time welcome (no prior
+        context, nothing unusual about the turn) still cut off mid-word under say_note's verbatim mandate.
+        convey_note asks for the same information as an open request instead, the way every other reply in
+        this conversation already works, rather than fighting the model's own turn-taking with "recite this
+        exactly"."""
         if vertex:
             if guard is not None:
                 guard.expect_short_reply(12.0)
-            await send_to_model(say_note(text[:1200]))
+            await send_to_model((convey_note if greeting else say_note)(text[:1200]))
         else:
             await task.queue_frames([TTSSpeakFrame(text=text[:1200])])
 
@@ -513,7 +520,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
             await rtvi_proc.send_server_message({"type": "memory", **memory})
         await rtvi_proc.send_server_message({"type": "agent_role", "role": session.role, "name": AGENT_NAMES[session.role]})
         if auto_welcome:  # the web app may sequence its own greeting first and then ask via "speak"
-            await speak(WELCOME.get(session.lang, WELCOME["en"]))
+            await speak(WELCOME.get(session.lang, WELCOME["en"]), greeting=True)
 
     @rtvi.event_handler("on_client_message")
     async def on_client_message(rtvi_proc, msg):
@@ -588,7 +595,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                     # not arrived yet: a welcome on top of an answer is never wanted.
                     logger.info("[speak] greeting dropped: the customer already asked something in this session")
                 elif text:
-                    await speak(text)
+                    await speak(text, greeting=bool(data.get("greeting")))
             elif kind == "set_voice":
                 if data.get("persona") in PERSONAS:
                     session.persona = data["persona"]

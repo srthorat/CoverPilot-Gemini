@@ -20,6 +20,7 @@ from coverpilot.vertex import (
     VertexToolHandlers,
     VertexTurnTracker,
     cobrowse_tools,
+    convey_note,
     declared_action_types,
     gemini_language_for,
     gemini_voice_for,
@@ -235,8 +236,18 @@ def test_tracker_records_voice_and_typed_turns_but_not_application_notes():
     # every frame, including the notes, still travels on in its own direction
     assert len([f for f, _ in pushed if not isinstance(f, RTVIServerMessageFrame)]) == 4
     # notes are appended user messages that run the model (realtime text input never completes a Live turn)
-    for note in (say_note("x"), language_note("hi")):
+    for note in (say_note("x"), language_note("hi"), convey_note("x")):
         assert isinstance(note, LLMMessagesAppendFrame) and note.run_llm and note.messages[0]["content"].startswith(NOTE_PREFIX)
+
+
+def test_convey_note_asks_for_the_gist_not_a_verbatim_script():
+    # say_note mandates an exact recital; convey_note is for the greeting specifically, where that mandate
+    # itself was implicated in a live cutoff (16 Nov 2026) with no prior context or anything else unusual
+    # about the turn. It should ask the model to use its own words, not repeat the line exactly.
+    text = convey_note("Welcome! I can see your form.").messages[0]["content"]
+    assert "Welcome! I can see your form." in text
+    assert "own words" in text and "say this to the customer now, word for word" not in text.lower()
+    assert "two short sentences" in text  # keeps the same brevity budget as every other reply
 
 
 def test_voices_and_languages_map_to_gemini_names():
