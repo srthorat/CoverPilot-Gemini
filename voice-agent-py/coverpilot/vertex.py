@@ -523,7 +523,10 @@ def note_frame(text: str) -> LLMMessagesAppendFrame:
 
 
 def say_note(text: str) -> LLMMessagesAppendFrame:
-    return note_frame(f"Say this to the customer now, word for word, in its own language, and nothing else: {text}")
+    return note_frame(
+        f"Say this to the customer now, word for word, in its own language: {text}\n"
+        "Then stop. Do not add a greeting, introduction, or any other sentence before or after it."
+    )
 
 
 def language_note(lang: str) -> LLMMessagesAppendFrame:

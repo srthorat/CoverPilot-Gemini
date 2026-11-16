@@ -818,10 +818,17 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       // Same lines the Python agent speaks on connect (voice-agent-py/bot.py WELCOME). Opened from "Review a policy",
       // the session belongs to the Guardian, so it introduces itself instead of the co-browsing agent.
       const guardianSession = modeRef.current === 'guardian';
+      // Vertex has no separate TTS: this short resume line is a real model generation, and asked to riff on
+      // "carry on where we stopped" it elaborates into the full connect-time welcome instead of saying it as given,
+      // running past the LiveTurnGuard cutoff live on 16 Nov 2026 (twice: a 40s cut, then again past the tightened
+      // 12s one). The memory summary already lands as a text-only chat bubble just below, so skip the spoken line
+      // on Vertex and let the customer's first real turn start the conversation.
       const welcomeMsg = guardianSession && !resuming
         ? GUARDIAN_WELCOME_TEXT[selectedLanguage]
         : resuming
-        ? selectedLanguage === 'hi'
+        ? MODEL_PROVIDER_PUBLIC === 'vertex'
+          ? ''
+          : selectedLanguage === 'hi'
           ? 'वापसी पर स्वागत है। हमारी अब तक की बातचीत मेरे पास है। जहाँ रुके थे, वहीं से आगे बढ़ते हैं।'
           : selectedLanguage === 'mr'
           ? 'पुन्हा स्वागत! आतापर्यंतचे आपले संभाषण माझ्याकडे आहे. जिथे थांबलो होतो तिथून पुढे जाऊया.'
