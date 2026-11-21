@@ -1,11 +1,13 @@
 // The model's review is untrusted output: it is rebuilt field by field here, so only well-formed,
 // capped, on-schema values reach the browser. Anything else becomes null or is dropped.
 
-import type { DocumentFacts, FindingKind, GuardianFinding, GuardianReview, GuardianSection } from './guardian-types.ts';
+import type { DocumentFacts, FindingKind, GuardianFinding, GuardianReview, GuardianSection, LoanDocumentFacts } from './guardian-types.ts';
 
 const KINDS: FindingKind[] = ['ok', 'missing', 'risk', 'question']; // 'inconsistent' is the app's own check, never the model's
 const DOC_KINDS: GuardianReview['documentKind'][] = ['proposed policy', 'policy illustration', 'policy summary', 'other'];
+const LOAN_DOC_KINDS: GuardianReview['documentKind'][] = ['loan agreement', 'loan sanction letter', 'loan summary', 'other'];
 const PAGE_KEYS = ['sumAssured', 'premium', 'term', 'grace', 'freeLook', 'suicide', 'revival', 'contestability', 'nominee'] as const;
+const LOAN_PAGE_KEYS = ['loanAmount', 'tenure', 'interestRate', 'processingFee', 'prepaymentPenalty', 'collateral'] as const;
 
 const hostile = (s: string) => s.includes('<<ACTION>>') || s.includes('{"type"');
 
@@ -28,7 +30,7 @@ function pageIn(v: unknown, pages: number[]): number | undefined {
   return typeof v === 'number' && Number.isInteger(v) && pages.includes(v) ? v : undefined;
 }
 
-export function validateReview(raw: unknown, pageNumbers: number[]): GuardianReview {
+export function validateReview(raw: unknown, pageNumbers: number[], industry: 'insurance' | 'lending' = 'insurance'): GuardianReview {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
 
   const sections: GuardianSection[] = (Array.isArray(r.sections) ? r.sections : [])
@@ -60,6 +62,30 @@ export function validateReview(raw: unknown, pageNumbers: number[]): GuardianRev
     .filter((s: GuardianSection | null): s is GuardianSection => s !== null);
 
   const f = (r.facts && typeof r.facts === 'object' ? r.facts : {}) as Record<string, any>;
+
+  if (industry === 'lending') {
+    const loanPageOf: LoanDocumentFacts['pageOf'] = {};
+    for (const k of LOAN_PAGE_KEYS) {
+      const p = pageIn(f.pageOf?.[k], pageNumbers);
+      if (p !== undefined) loanPageOf[k] = p;
+    }
+    const loanFacts: LoanDocumentFacts = {
+      loanAmountRupees: num(f.loanAmountRupees, 0, 1e10),
+      tenureMonths: num(f.tenureMonths, 0, 600),
+      interestRatePercent: num(f.interestRatePercent, 0, 100),
+      processingFeePercent: num(f.processingFeePercent, 0, 100),
+      prepaymentPenaltyPercent: num(f.prepaymentPenaltyPercent, 0, 100),
+      collateralDescribed: str(f.collateralDescribed, 200) || null,
+      pageOf: loanPageOf,
+    };
+    return {
+      documentKind: LOAN_DOC_KINDS.includes(r.documentKind) ? r.documentKind : 'other',
+      sections,
+      facts: loanFacts,
+      overall: str(r.overall, 600),
+    };
+  }
+
   const pageOf: DocumentFacts['pageOf'] = {};
   for (const k of PAGE_KEYS) {
     const p = pageIn(f.pageOf?.[k], pageNumbers);

@@ -10,7 +10,7 @@ import { GuardianView, type GuardianReviewState } from '@/components/GuardianVie
 import { runChecks, countIssues } from '@/lib/guardian-checks';
 import { buildDraftSummaryPdf, type DraftSummary } from '@/lib/draft-pdf';
 import { parseNomineeDob } from '@/lib/nominee-dob';
-import type { GuardianResponse, ProposalFacts } from '@/lib/guardian-types';
+import type { DocumentFacts, GuardianResponse, ProposalFacts } from '@/lib/guardian-types';
 import type { ModelUsage } from '@/components/PresenterPanel';
 import { currentId, deleteDraft, loadDraft, newDraftId, normalizeCode, readIndex, saveDraft, setCurrent, type DraftMeta } from '@/lib/proposal-draft';
 import { openIds, sealIds, type IdNumbers } from '@/lib/id-seal';
@@ -1970,7 +1970,10 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           /* storage full or blocked: the review still works, it just is not remembered */
         }
       }
-      const checks = runChecks(response.review.facts, facts, { compareApplication: draftHasContent });
+      // This call site is insurance-only for now: the POST above never sends `industry`, so the API
+      // always defaults to 'insurance' and `review.facts` is really a DocumentFacts at runtime. The
+      // industry-aware branch (runChecks vs runLoanChecks) is Task 5's job once the switcher exists.
+      const checks = runChecks(response.review.facts as DocumentFacts, facts, { compareApplication: draftHasContent });
       if (!cached) recordModel(response.model, 'document review', response.ms, response.usage); // a reused review made no model call
       setGuardianSection(0);
       setReviewedSections([]);

@@ -212,5 +212,5 @@ export async function reviewDocument(input: { pages: GuardianPage[]; industry: '
     if (e instanceof GuardianConfigError) throw e;
     return attempt(2);
   });
-  return { provider: which, model, ms: Date.now() - t0, usage, review: validateReview(data, pages.map((p) => p.page)) };
+  return { provider: which, model, ms: Date.now() - t0, usage, review: validateReview(data, pages.map((p) => p.page), industry) };
 }

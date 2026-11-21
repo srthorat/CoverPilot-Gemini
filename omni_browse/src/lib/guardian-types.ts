@@ -78,9 +78,9 @@ export interface LoanDocumentFacts {
 }
 
 export interface GuardianReview {
-  documentKind: 'proposed policy' | 'policy illustration' | 'policy summary' | 'other';
+  documentKind: 'proposed policy' | 'policy illustration' | 'policy summary' | 'loan agreement' | 'loan sanction letter' | 'loan summary' | 'other';
   sections: GuardianSection[];
-  facts: DocumentFacts;
+  facts: DocumentFacts | LoanDocumentFacts;
   overall: string; // two or three sentences, plain language
 }
 
