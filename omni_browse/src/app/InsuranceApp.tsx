@@ -4574,26 +4574,28 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       onClick={() => setBaseSumAssured(tier.id as any)}
                       className={`p-4 rounded-xl border transition-all cursor-pointer relative flex flex-col justify-between ${
                         baseSumAssured === tier.id
-                          ? 'border-[#582be8] bg-purple-50/50 ring-2 ring-[#582be8]/20'
+                          ? 'border-[#0f172a] bg-slate-50'
+                          : tier.badge
+                          ? 'border-red-300 bg-red-50'
                           : 'border-slate-200 bg-white hover:border-slate-300'
                       }`}
                     >
                       {tier.badge && (
-                        <span className="absolute -top-2.5 right-3 text-[11px] font-bold px-2 py-0.5 rounded-lg bg-[#582be8] text-white">
+                        <span className="absolute -top-2.5 right-3 text-[11px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide bg-[#DA291C] text-white">
                           {tier.badge}</span>
                       )}
                       <div>
                         <div className="flex items-center justify-between mb-1">
                           <span className="text-sm font-bold text-[#111827]">{tier.title}</span>
                           {baseSumAssured === tier.id && (
-                            <span className="size-5 rounded-full bg-[#582be8] text-white flex items-center justify-center text-xs font-bold">
+                            <span className="size-5 rounded-full bg-[#0f172a] text-white flex items-center justify-center text-xs font-bold">
                               ✓</span>
                           )}
                         </div>
                         <p className="text-xs text-slate-500 leading-tight">{tier.sub}</p>
                       </div>
                       <div className="mt-4 pt-2.5 border-t border-slate-100 flex items-baseline justify-between tabular-nums">
-                        <span className="text-base font-bold text-[#582be8]">₹{tier.rate}</span>
+                        <span className="text-base font-bold text-[#DA291C]">₹{tier.rate}</span>
                         <span className="text-[11px] text-slate-500">/month</span>
                       </div>
                     </div>
@@ -4607,14 +4609,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <div>
                     <h2 className="text-base font-bold text-[#111827] flex items-center gap-2">
                       <span>Step 2.2: Optional Riders</span>
-                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-lg bg-purple-100 text-[#582be8]">
+                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-700">
                         Riders</span>
                     </h2>
                     <p className="text-xs text-slate-500">Click any card to add/remove and hear auto-played guidance.</p>
                   </div>
                   <button
                     onClick={() => triggerFieldGuidance('card-critical-illness')}
-                    className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-[#582be8] border border-purple-200 transition-colors flex items-center gap-1"
+                    className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-[#DA291C] border border-red-200 transition-colors flex items-center gap-1"
                   >
                     <span>Hear Rider Advice</span>
                   </button>
@@ -4633,24 +4635,24 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       spotlightedElementId === 'card-critical-illness'
                         ? 'co-browse-spotlight shadow-sm'
                         : selectedRiders.criticalIllness
-                        ? 'border-[#582be8] bg-purple-50/50'
+                        ? 'border-[#0f172a] bg-slate-50'
                         : 'border-slate-200 bg-white hover:border-slate-300'
                     }`}
                   >
                     {selectedRiders.criticalIllness && (
-                      <span className="absolute top-3.5 right-3.5 size-5 rounded-full bg-[#582be8] text-white flex items-center justify-center text-xs font-bold">
+                      <span className="absolute top-3.5 right-3.5 size-5 rounded-full bg-[#0f172a] text-white flex items-center justify-center text-xs font-bold">
                         ✓</span>
                     )}
                     <div className="flex items-baseline justify-between mb-1 pr-6">
                       <h3 className="text-sm font-bold text-[#111827]">Critical Illness Cover</h3>
-                      <span className="text-xs tabular-nums font-bold text-[#582be8] whitespace-nowrap shrink-0">+₹149/mo</span>
+                      <span className="text-xs tabular-nums font-bold text-[#DA291C] whitespace-nowrap shrink-0">+₹149/mo</span>
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed mb-2.5">
                       ₹25,00,000 cash lump sum paid on first diagnosis of 36 critical illnesses including Heart Attack, Cancer, and Stroke.
                     </p>
                     <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 tabular-nums">
-                      <span className="px-2 py-0.5 rounded bg-purple-50 text-[#582be8] border border-purple-100">Surviving Illness Benefit</span>
-                      <span className="text-[#582be8] font-bold"> Click for Advice</span>
+                      <span className="px-2 py-0.5 rounded bg-slate-50 text-slate-600 border border-slate-200">Surviving Illness Benefit</span>
+                      <span className="text-[#DA291C] font-bold"> Click for Advice</span>
                     </div>
                   </div>
 
@@ -4663,17 +4665,17 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     }}
                     className={`p-4 rounded-xl border transition-all cursor-pointer relative ${
                       selectedRiders.accidentalDeath
-                        ? 'border-[#582be8] bg-purple-50/50'
+                        ? 'border-[#0f172a] bg-slate-50'
                         : 'border-slate-200 bg-white hover:border-slate-300'
                     }`}
                   >
                     {selectedRiders.accidentalDeath && (
-                      <span className="absolute top-3.5 right-3.5 size-5 rounded-full bg-[#582be8] text-white flex items-center justify-center text-xs font-bold">
+                      <span className="absolute top-3.5 right-3.5 size-5 rounded-full bg-[#0f172a] text-white flex items-center justify-center text-xs font-bold">
                         ✓</span>
                     )}
                     <div className="flex items-baseline justify-between mb-1 pr-6">
                       <h3 className="text-sm font-bold text-[#111827]">Accidental Death Cover</h3>
-                      <span className="text-xs tabular-nums font-bold text-[#582be8] whitespace-nowrap shrink-0">+₹79/mo</span>
+                      <span className="text-xs tabular-nums font-bold text-[#DA291C] whitespace-nowrap shrink-0">+₹79/mo</span>
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed mb-2.5">
                       Doubles total payout (additional ₹1.00 Crore) in case of accidental demise or permanent occupational disability.
@@ -4694,24 +4696,24 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       spotlightedElementId === 'card-waiver-premium'
                         ? 'co-browse-spotlight shadow-sm'
                         : selectedRiders.waiverOfPremium
-                        ? 'border-[#582be8] bg-purple-50/50'
+                        ? 'border-[#0f172a] bg-slate-50'
                         : 'border-slate-200 bg-white hover:border-slate-300'
                     }`}
                   >
                     {selectedRiders.waiverOfPremium && (
-                      <span className="absolute top-3.5 right-3.5 size-5 rounded-full bg-[#582be8] text-white flex items-center justify-center text-xs font-bold">
+                      <span className="absolute top-3.5 right-3.5 size-5 rounded-full bg-[#0f172a] text-white flex items-center justify-center text-xs font-bold">
                         ✓</span>
                     )}
                     <div className="flex items-baseline justify-between mb-1 pr-6">
                       <h3 className="text-sm font-bold text-[#111827]">Waiver of Premium (WOP)</h3>
-                      <span className="text-xs tabular-nums font-bold text-[#582be8] whitespace-nowrap shrink-0">+₹42/mo</span>
+                      <span className="text-xs tabular-nums font-bold text-[#DA291C] whitespace-nowrap shrink-0">+₹42/mo</span>
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed mb-2.5">
                       If you suffer permanent disability, all future premiums for the next 30 years are 100% waived; policy stays active.
                     </p>
                     <div className="flex items-center justify-between text-[11px] font-medium text-emerald-700 tabular-nums">
                       <span>Policy Continuity Guarantee</span>
-                      <span className="text-[#582be8] font-bold"> Click for Advice</span>
+                      <span className="text-[#DA291C] font-bold"> Click for Advice</span>
                     </div>
                   </div>
 
@@ -4724,17 +4726,17 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     }}
                     className={`p-4 rounded-xl border transition-all cursor-pointer relative ${
                       selectedRiders.hospitalCash
-                        ? 'border-[#582be8] bg-purple-50/50'
+                        ? 'border-[#0f172a] bg-slate-50'
                         : 'border-slate-200 bg-white hover:border-slate-300'
                     }`}
                   >
                     {selectedRiders.hospitalCash && (
-                      <span className="absolute top-3.5 right-3.5 size-5 rounded-full bg-[#582be8] text-white flex items-center justify-center text-xs font-bold">
+                      <span className="absolute top-3.5 right-3.5 size-5 rounded-full bg-[#0f172a] text-white flex items-center justify-center text-xs font-bold">
                         ✓</span>
                     )}
                     <div className="flex items-baseline justify-between mb-1 pr-6">
                       <h3 className="text-sm font-bold text-[#111827]">Hospital Daily Cash Allowance</h3>
-                      <span className="text-xs tabular-nums font-bold text-[#582be8] whitespace-nowrap shrink-0">+₹55/mo</span>
+                      <span className="text-xs tabular-nums font-bold text-[#DA291C] whitespace-nowrap shrink-0">+₹55/mo</span>
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed mb-2.5">
                       Pays ₹2,000 for each day of hospitalisation, to cover incidental expenses and loss of daily income.
@@ -4747,12 +4749,12 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 </div>
 
                 {/* Complex Benefit Ladders & Tiered Protection */}
-                <div id="card-benefit-ladders"className="mt-5 p-5 rounded-2xl bg-gradient-to-br from-purple-50 via-indigo-50/40 to-white border border-purple-200/80 space-y-4">
-                  <div className="flex items-center justify-between pb-2 border-b border-purple-100">
+                <div id="card-benefit-ladders"className="mt-5 p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+                  <div className="flex items-center justify-between pb-2 border-b border-slate-200">
                     <div>
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#582be8] flex items-center gap-1.5">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                         <span>{roleLabel('judge')} • Rider Payout Options</span>
-                        <span className="text-[11px] px-2 py-0.5 rounded-lg bg-purple-100 text-purple-800 tabular-nums">
+                        <span className="text-[11px] px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 tabular-nums">
                           Actuarial Dynamic Tiers</span>
                       </h3>
                       <p className="text-[11px] text-slate-600">Select living benefit ladders and milestone-based coverage escalators.</p>
@@ -4763,7 +4765,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <div className="space-y-2">
                     <div className="flex justify-between items-center text-xs font-semibold text-slate-800">
                       <span>1. Critical Illness Living Benefit Tier Ladder:</span>
-                      <span className="text-[11px] tabular-nums text-[#582be8] font-bold">
+                      <span className="text-[11px] tabular-nums text-[#DA291C] font-bold">
                         {ciTier === 'tier1' ? '₹10 Lakhs (+₹89/mo)' : ciTier === 'tier3' ? '₹50 Lakhs (+₹269/mo)' : '₹25 Lakhs (+₹149/mo) [Recommended]'}</span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
@@ -4780,13 +4782,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                           }}
                           className={`p-3 rounded-xl border cursor-pointer transition-all ${
                             selectedRiders.criticalIllness && ciTier === t.tier
-                              ? 'border-[#582be8] bg-purple-50 ring-1 ring-[#582be8]'
+                              ? 'border-[#0f172a] bg-slate-50'
                               : 'border-slate-200 bg-white hover:border-slate-300'
                           }`}
                         >
                           <div className="flex justify-between items-baseline mb-1">
                             <span className="font-bold text-slate-900 text-xs">{t.name}</span>
-                            <span className="tabular-nums text-[#582be8] font-bold text-[11px]">{t.price}</span>
+                            <span className="tabular-nums text-[#DA291C] font-bold text-[11px]">{t.price}</span>
                           </div>
                           <strong className="text-sm font-bold text-slate-800 block">{t.cover}</strong>
                           <span className="text-[11px] text-slate-500 block">{t.illnesses}</span>
@@ -4796,10 +4798,10 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   </div>
 
                   {/* 2. Accidental Total & Permanent Disability (ATPD) Income Ladder */}
-                  <div className="space-y-2 pt-2 border-t border-purple-100">
+                  <div className="space-y-2 pt-2 border-t border-slate-200">
                     <div className="flex justify-between items-center text-xs font-semibold text-slate-800">
                       <span>2. Accidental Disability Payout Structure Ladder:</span>
-                      <span className="text-[11px] tabular-nums text-[#582be8] font-bold">
+                      <span className="text-[11px] tabular-nums text-[#DA291C] font-bold">
                         {atpdOption === 'income' ? '₹1 Lakh/mo for 100 Months (+₹129/mo)' : '₹50 Lakhs Lump Sum (+₹79/mo)'}</span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
@@ -4810,13 +4812,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         }}
                         className={`p-3 rounded-xl border cursor-pointer transition-all ${
                           selectedRiders.accidentalDeath && atpdOption === 'lump'
-                            ? 'border-[#582be8] bg-purple-50 ring-1 ring-[#582be8]'
+                            ? 'border-[#0f172a] bg-slate-50'
                             : 'border-slate-200 bg-white hover:border-slate-300'
                         }`}
                       >
                         <div className="flex justify-between items-baseline mb-0.5">
                           <span className="font-bold text-slate-900">Option A: Lump Sum Cash</span>
-                          <span className="tabular-nums text-[#582be8] font-bold text-[11px]">+₹79/mo</span>
+                          <span className="tabular-nums text-[#DA291C] font-bold text-[11px]">+₹79/mo</span>
                         </div>
                         <p className="text-[11px] text-slate-600">Immediate ₹50,00,000 cash transfer upon accidental disability.</p>
                       </div>
@@ -4828,13 +4830,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         }}
                         className={`p-3 rounded-xl border cursor-pointer transition-all ${
                           selectedRiders.accidentalDeath && atpdOption === 'income'
-                            ? 'border-[#582be8] bg-purple-50 ring-1 ring-[#582be8]'
+                            ? 'border-[#0f172a] bg-slate-50'
                             : 'border-slate-200 bg-white hover:border-slate-300'
                         }`}
                       >
                         <div className="flex justify-between items-baseline mb-0.5">
                           <span className="font-bold text-slate-900">Option B: Salary Replacement Ladder</span>
-                          <span className="tabular-nums text-[#582be8] font-bold text-[11px]">+₹129/mo</span>
+                          <span className="tabular-nums text-[#DA291C] font-bold text-[11px]">+₹129/mo</span>
                         </div>
                         <p className="text-[11px] text-slate-600">₹1,00,000/month regular income for 100 continuous months (₹1.00 Cr total).</p>
                       </div>
@@ -4842,18 +4844,18 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   </div>
 
                   {/* 3. Life Stage Cover Escalator & Terminal Illness */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-purple-100 text-xs">
-                    <label className="flex items-start gap-2.5 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:border-purple-300 transition-all">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 text-xs">
+                    <label className="flex items-start gap-2.5 p-3 rounded-xl bg-white border border-slate-200 cursor-pointer hover:border-slate-300 transition-all">
                       <input
                         type="checkbox"
                         checked={lifeStageEscalator}
                         onChange={(e) => setLifeStageEscalator(e.target.checked)}
-                        className="mt-0.5 size-4 rounded text-[#582be8] focus:ring-[#582be8]"
+                        className="mt-0.5 size-4 rounded text-[#0f172a] focus:ring-[#0f172a]"
                       />
                       <div>
                         <div className="flex justify-between items-baseline">
                           <span className="font-bold text-slate-900">Life Stage Cover Escalator</span>
-                          <span className="tabular-nums text-[#582be8] font-bold text-[11px]">+₹49/mo</span>
+                          <span className="tabular-nums text-[#DA291C] font-bold text-[11px]">+₹49/mo</span>
                         </div>
                         <p className="text-[11px] text-slate-500 leading-tight mt-0.5">
                           Auto-boost cover by 10% annually or 50% on marriage / 25% on child birth with zero medical re-tests.
@@ -4893,7 +4895,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     }
                     setNoRiders(e.target.checked);
                   }}
-                  className="size-4 rounded text-[#582be8] border-slate-300"
+                  className="size-4 rounded text-[#0f172a] border-slate-300"
                 />
                 <span className="text-slate-700">I do not want any riders (base cover only)</span>
               </label>
@@ -4909,7 +4911,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   onClick={() => {
                     if (goToStep(3)) setIdleSeconds(0);
                   }}
-                  className="px-6 py-3 rounded-xl bg-[#582be8] hover:bg-[#481dd4] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
+                  className="px-6 py-3 rounded-xl bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
                 >
                   <span>Continue to Step 3: Beneficiary & MWPA Trust</span>
                   <span>→</span>
