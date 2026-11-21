@@ -5501,15 +5501,21 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <button onClick={downloadDraftSummary} className="px-3 py-1 rounded-lg bg-white border border-slate-300 font-semibold">
                     Download proposed policy (draft)
                   </button>
-                  <button
-                    onClick={async () => {
-                      setMode('guardian');
-                      await loadGuardianDoc('draft');
-                    }}
-                    className="px-3 py-1 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white font-semibold"
-                  >
-                    Review it with Integrity Guardian
-                  </button>
+                  {/* loadGuardianDoc('draft') only knows how to build an insurance proposal PDF
+                      (buildDraftSummaryPdf/draftSummary()), so this button stays insurance-only,
+                      same as GuardianView's canUseDraft above — there is no lending equivalent of
+                      "your own proposed loan draft" to review yet. */}
+                  {industry !== 'lending' && (
+                    <button
+                      onClick={async () => {
+                        setMode('guardian');
+                        await loadGuardianDoc('draft');
+                      }}
+                      className="px-3 py-1 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white font-semibold"
+                    >
+                      Review it with Integrity Guardian
+                    </button>
+                  )}
                   <span className="text-[11px] text-slate-500">A proposed policy generated from your application, not an issued policy and not proof of insurance.</span>
                 </div>
               </div>
