@@ -3643,7 +3643,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
       {/* Co-Browsing Status Bar: session controls and dual-cursor screen control */}
       {isCoBrowsingConnected && (
-        <div className={`shrink-0 bg-gradient-to-r from-[#180d40] via-[#24135e] to-[#180d40] text-white px-4 lg:px-6 py-1.5 border-b border-purple-800/40 transition-all ${
+        <div className={`shrink-0 bg-[#0f172a] text-white px-4 lg:px-6 py-1.5 border-b border-white/10 transition-all ${
           isScreenSharing && !isSharingPaused ? 'screen-share-active-border' : ''
         }`}>
           <div className="w-full flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -3661,8 +3661,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     ? 'Live session'
                     : 'Not connected'}</span>
               </div>
-              <span className="text-purple-400 hidden md:inline">|</span>
-              <span className="text-[11px] tabular-nums text-purple-200 hidden md:inline">
+              <span className="text-white/30 hidden md:inline">|</span>
+              <span className="text-[11px] tabular-nums text-slate-300 hidden md:inline">
                 {showDevPanel
                   ? `Agent ${agentState.toUpperCase()} • ${modelLabel(voiceTelemetry.asrModel) || roleLabel('asr')} realtime ASR • ${modelLabel(voiceTelemetry.sparkModel) || roleLabel('agent')} streaming • ${sessionTts === 'meta-mms' ? 'Meta MMS TTS (experimental)' : roleLabel('tts')} ${voiceTelemetry.ttsVoice ? `(${voiceTelemetry.ttsVoice})` : ''}`
                   : `Agent ${agentState === 'listening' ? 'listening' : agentState === 'thinking' ? 'thinking' : 'speaking'} • ${isSharingPaused ? 'sharing paused' : 'sharing this form'}`}</span>
@@ -3678,12 +3678,12 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   isListeningVoice
                     ? 'bg-red-950 text-red-300 border-red-500 animate-pulse ring-2 ring-red-400'
                     : isSpeaking
-                    ? 'bg-purple-950 text-purple-200 border-purple-400 ring-2 ring-purple-400/50'
+                    ? 'bg-white/10 text-slate-200 border-white/20 ring-2 ring-white/20'
                     : 'bg-emerald-950/80 text-emerald-300 border-emerald-500/50 hover:bg-emerald-900/80'
                 }`}
                 title="Start or stop listening"
               >
-                <span className={`size-2 rounded-full ${isListeningVoice ? 'bg-red-400 animate-ping' : isSpeaking ? 'bg-purple-400 animate-ping' : 'bg-emerald-400 animate-pulse'}`} />
+                <span className={`size-2 rounded-full ${isListeningVoice ? 'bg-red-400 animate-ping' : isSpeaking ? 'bg-slate-300 animate-ping' : 'bg-emerald-400 animate-pulse'}`} />
                 <span>{isListeningVoice
                     ? 'Listening'
                     : isSpeaking
@@ -3708,7 +3708,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               {/* Screen Control Status Pill */}
               <div className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 ${
                 screenControlStatus === 'granted'
-                  ? 'bg-purple-900/80 text-purple-200 border-purple-400/50'
+                  ? 'bg-white/10 text-white border-white/20'
                   : 'bg-slate-100 text-slate-600 border-slate-200'
               }`}>
                 <span></span>
@@ -3718,7 +3718,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               {/* Pause / Resume Button */}
               <button
                 onClick={() => setIsSharingPaused(!isSharingPaused)}
-                className="px-2.5 py-1 rounded-lg bg-purple-900/60 hover:bg-purple-800 text-purple-200 text-[11px] font-medium border border-purple-500/30 transition-all"
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-medium border border-white/20 transition-all"
               >
                 {isSharingPaused ? 'Resume sharing' : 'Pause sharing'}
               </button>
@@ -3736,7 +3736,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               ) : (
                 <button
                   onClick={grantScreenControl}
-                  className="px-3 py-1 rounded-lg bg-[#582be8] hover:bg-[#481dd4] text-white text-[11px] font-bold border border-purple-400/40 transition-all flex items-center gap-1"
+                  className="px-3 py-1 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white text-[11px] font-bold border border-red-400/40 transition-all flex items-center gap-1"
                 >
                   <span></span>
                   <span>Grant Control</span>
