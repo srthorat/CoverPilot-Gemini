@@ -3339,7 +3339,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             </div>
             <div className="text-center">
               <h1 className="text-xl font-bold text-[#111827]">What would you like to do?</h1>
-              <p className="text-sm text-slate-500">One voice assistant, two ways to help. Demo product, not a real insurer.</p>
+              <p className="text-sm text-slate-500">One voice assistant, two ways to help. Demo product, not a real {industry === 'lending' ? 'lender' : 'insurer'}.</p>
               <p className="mt-1 text-xs font-semibold text-slate-500" data-testid="hackathon-tag">{wording('buildTag')}</p>
             </div>
             {pendingResume && (
