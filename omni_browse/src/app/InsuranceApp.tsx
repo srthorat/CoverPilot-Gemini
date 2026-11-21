@@ -5459,7 +5459,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       setMode('guardian');
                       await loadGuardianDoc('draft');
                     }}
-                    className="px-3 py-1 rounded-lg bg-[#582be8] text-white font-semibold"
+                    className="px-3 py-1 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white font-semibold"
                   >
                     Review it with Integrity Guardian
                   </button>
@@ -5482,19 +5482,19 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     {baseSumAssured === '1cr' ? '₹1.00 Crore' : baseSumAssured === '1.5cr' ? '₹1.50 Crore' : '₹2.00 Crore'}</span>
                 </div>
                 {selectedRiders.criticalIllness && (
-                  <div className="flex justify-between text-[#582be8] font-medium pb-2 border-b border-slate-200">
+                  <div className="flex justify-between text-[#DA291C] font-medium pb-2 border-b border-slate-200">
                     <span>+ Critical Illness Cover:</span>
                     <span>{ciTier === 'tier1' ? '₹10,00,000 (Tier 1 Silver)' : ciTier === 'tier3' ? '₹50,00,000 (Tier 3 Platinum)' : '₹25,00,000 (Tier 2 Gold)'}</span>
                   </div>
                 )}
                 {selectedRiders.accidentalDeath && (
-                  <div className="flex justify-between text-[#582be8] font-medium pb-2 border-b border-slate-200">
+                  <div className="flex justify-between text-[#DA291C] font-medium pb-2 border-b border-slate-200">
                     <span>+ Accidental Disability Cover:</span>
                     <span>{atpdOption === 'income' ? '₹1 Lakh/mo for 100 Months (Salary Replacement)' : '₹50,00,000 Lump Sum'}</span>
                   </div>
                 )}
                 {lifeStageEscalator && (
-                  <div className="flex justify-between text-[#582be8] font-medium pb-2 border-b border-slate-200">
+                  <div className="flex justify-between text-[#DA291C] font-medium pb-2 border-b border-slate-200">
                     <span>+ Life Stage Cover Escalator:</span>
                     <span>Active (+10% Annual Cover Boost)</span>
                   </div>
@@ -5508,7 +5508,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
                 <div className="border-t border-slate-300 pt-3 flex justify-between items-baseline text-sm font-bold text-slate-900">
                   <span>Total Monthly Premium (no GST on life cover):</span>
-                  <span className="text-xl font-bold text-[#582be8] tabular-nums">₹{totalMonthlyPayable}/mo</span>
+                  <span className="text-xl font-bold text-[#DA291C] tabular-nums">₹{totalMonthlyPayable}/mo</span>
                 </div>
               </div>
 
@@ -5549,7 +5549,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   ) : null}
                   <button
                     onClick={handleDownloadAuditCertificate}
-                    className="mt-1 px-5 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold transition-all shadow-sm flex items-center gap-1.5"
+                    className="mt-1 px-5 py-2.5 rounded-xl bg-[#DA291C] hover:bg-[#B91C1C] text-white text-xs font-bold transition-all shadow-sm flex items-center gap-1.5"
                   >
                     <span></span>
                     <span>Download Application Guardian Audit Certificate</span>
@@ -5597,7 +5597,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                             aria-label="One-time code to e-sign"
                           />
                         </div>
-                        <button type="button" onClick={verifyEsignOtp} className="px-5 py-2.5 rounded-xl bg-[#582be8] hover:bg-[#481dd4] text-white font-bold text-xs">
+                        <button type="button" onClick={verifyEsignOtp} className="px-5 py-2.5 rounded-xl bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs">
                           Verify &amp; sign
                         </button>
                         <button type="button" onClick={requestEsignOtp} className="text-[11px] underline text-slate-600">
@@ -5610,7 +5610,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     <>
                       {esign.signedAt && <p className="text-xs font-semibold text-amber-700">Your details changed after you signed, so please sign again.</p>}
                       <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
-                        <input type="checkbox" checked={esign.consent} onChange={(e) => setEsign((s2) => ({ ...s2, consent: e.target.checked, error: null }))} className="mt-0.5 size-4 rounded text-[#582be8]" />
+                        <input type="checkbox" checked={esign.consent} onChange={(e) => setEsign((s2) => ({ ...s2, consent: e.target.checked, error: null }))} className="mt-0.5 size-4 rounded text-[#0f172a]" />
                         <span>I declare that the information in this proposal is true and complete, and I understand that wrong or hidden facts can let the insurer reject a claim (Insurance Act section 45). I agree to sign electronically.</span>
                       </label>
                       <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
@@ -5627,7 +5627,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                             <div className="mt-1 text-xl text-slate-800" style={{ fontFamily: '"Snell Roundhand","Brush Script MT",cursive' }}>{esign.typedName}</div>
                           )}
                         </div>
-                        <button type="button" onClick={requestEsignOtp} className="px-5 py-2.5 rounded-xl bg-[#582be8] hover:bg-[#481dd4] text-white font-bold text-xs">Send code &amp; sign (demo)</button>
+                        <button type="button" onClick={requestEsignOtp} className="px-5 py-2.5 rounded-xl bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs">Send code &amp; sign (demo)</button>
                       </div>
                       {esign.error && <p className="text-xs text-red-600 font-medium">{esign.error}</p>}
                     </>
@@ -5655,7 +5655,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                             type="button"
                             disabled={!esignValid}
                             onClick={() => setPayment((pm) => ({ ...pm, mode: m }))}
-                            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold ${payment.mode === m ? 'bg-[#582be8] border-[#582be8] text-white' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'} disabled:cursor-not-allowed`}
+                            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold ${payment.mode === m ? 'bg-[#DA291C] border-[#DA291C] text-white' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'} disabled:cursor-not-allowed`}
                           >
                             {label}
                           </button>
@@ -5706,7 +5706,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     onClick={submitPolicyProposal}
                     disabled={!esignValid || !paymentValid}
                     title={!esignValid || !paymentValid ? 'Sign the proposal and pay the first premium first' : undefined}
-                    className="px-7 py-3.5 rounded-xl bg-[#582be8] hover:bg-[#481dd4] text-white font-bold text-xs uppercase tracking-wider shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="px-7 py-3.5 rounded-xl bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs uppercase tracking-wider shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     Confirm & Lock Policy (₹{totalMonthlyPayable}/mo)
                   </button>
