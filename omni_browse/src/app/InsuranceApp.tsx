@@ -5726,7 +5726,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <button
                 type="button"
                 onClick={() => setShowPremiumDetail((v) => !v)}
-                className="text-[11px] text-slate-500 hover:text-[#582be8]"
+                className="text-[11px] text-slate-500 hover:text-[#0f172a]"
               >
                 {showPremiumDetail ? 'Hide breakdown ▾' : 'Breakdown ▸'}
               </button>
@@ -5734,7 +5734,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             <div className="flex items-baseline justify-between mt-0.5 font-sans">
               <span className="flex items-baseline gap-2">
                 <span className="font-bold text-sm text-[#111827]">Monthly Payable:</span>
-                <span className="text-2xl font-bold text-[#582be8] tabular-nums">₹{totalMonthlyPayable}</span>
+                <span className="text-2xl font-bold text-[#0f172a] tabular-nums">₹{totalMonthlyPayable}</span>
               </span>
               <span className="text-[11px] text-emerald-700">
                 est. tax saving <span className="font-bold tabular-nums">₹{annualTaxSavings}</span>/yr
@@ -5748,28 +5748,28 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               </div>
 
               {selectedRiders.criticalIllness && (
-                <div className="flex justify-between text-[#582be8]">
+                <div className="flex justify-between text-[#DA291C]">
                   <span>+ Critical Illness (₹25L):</span>
                   <span>+₹149</span>
                 </div>
               )}
 
               {selectedRiders.accidentalDeath && (
-                <div className="flex justify-between text-[#582be8]">
+                <div className="flex justify-between text-[#DA291C]">
                   <span>+ Accidental Cover:</span>
                   <span>+₹79</span>
                 </div>
               )}
 
               {selectedRiders.waiverOfPremium && (
-                <div className="flex justify-between text-[#582be8]">
+                <div className="flex justify-between text-[#DA291C]">
                   <span>+ Premium Waiver:</span>
                   <span>+₹42</span>
                 </div>
               )}
 
               {selectedRiders.hospitalCash && (
-                <div className="flex justify-between text-[#582be8]">
+                <div className="flex justify-between text-[#DA291C]">
                   <span>+ Hospital Cash:</span>
                   <span>+₹55</span>
                 </div>
@@ -5792,13 +5792,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <span className="text-sm"></span>
-                  <button type="button" onClick={() => setShowTaxBreakdownWidget((v) => !v)} className="text-xs font-bold text-emerald-950 hover:text-[#582be8]">Tax & Net Cost (estimate) {showTaxBreakdownWidget ? '▾' : '▸'}</button>
+                  <button type="button" onClick={() => setShowTaxBreakdownWidget((v) => !v)} className="text-xs font-bold text-emerald-950 hover:text-[#0f172a]">Tax & Net Cost (estimate) {showTaxBreakdownWidget ? '▾' : '▸'}</button>
                 </div>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => setShowEvidenceDrawer(true)}
-                    className="text-[11px] text-[#582be8] hover:underline font-bold"
+                    className="text-[11px] text-slate-600 hover:text-[#0f172a] hover:underline font-bold"
                   >
                     View Clause 7.3 
                   </button>
@@ -5827,7 +5827,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <div className="p-2 rounded-xl bg-white border border-emerald-200 flex justify-between items-center text-[11px]">
                 <div>
                   <span className="text-[11px] text-slate-500 block">Net Effective Cost:</span>
-                  <strong className="text-sm font-bold text-[#582be8] tabular-nums">
+                  <strong className="text-sm font-bold text-[#0f172a] tabular-nums">
                     ₹{Math.round(Math.max(0, (totalMonthlyPayable * 12) - annualTaxSavings) / 12)}/mo
                   </strong>
                 </div>
@@ -5849,19 +5849,19 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           </div>
 
           {/* DOCKED OMNICB CO-BROWSE AGENT (MINIMAL: CONTROLS & TRANSCRIPT ONLY) */}
-          <div className="nx-card p-3 rounded-2xl flex flex-col gap-2 bg-white flex-1 min-h-[300px] overflow-y-auto [&>*]:shrink-0">
-            
+          <div className="p-3 rounded-2xl border border-white/10 shadow-sm flex flex-col gap-2 bg-[#0f172a] flex-1 min-h-[300px] overflow-y-auto [&>*]:shrink-0">
+
             {/* Header with Connection Status & Connect/Disconnect Button */}
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <div className="flex items-center justify-between pb-3 border-b border-white/10">
               <div className="flex items-center gap-2.5">
-                <div className={`size-9 rounded-xl flex items-center justify-center text-white font-bold text-xs ${mode === 'guardian' ? 'bg-teal-700' : 'bg-[#582be8]'}`}>
+                <div className="size-9 rounded-xl flex items-center justify-center text-white font-bold text-xs bg-[#DA291C]">
                   {mode === 'guardian' ? 'IG' : 'OB'}
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-[#111827]" data-agent-role={agentRole}>{mode === 'guardian' ? 'Integrity Guardian' : 'OmniCB Co-Browse'}</h4>
-                  <p className="text-[11px] text-slate-500 font-medium">
+                  <h4 className="text-xs font-bold text-white" data-agent-role={agentRole}>{mode === 'guardian' ? 'Integrity Guardian' : 'OmniCB Co-Browse'}</h4>
+                  <p className="text-[11px] text-slate-400 font-medium">
                     {isCoBrowsingConnected ? (
-                      <span className="text-emerald-600 font-bold flex items-center gap-1">
+                      <span className="text-emerald-400 font-bold flex items-center gap-1">
                         <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
                         {mode === 'guardian' ? 'Live voice & document review' : 'Live voice & form sync'}</span>
                     ) : (
@@ -5875,7 +5875,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               {isCoBrowsingConnected ? (
                 <button
                   onClick={() => disconnectCoBrowsingSession()}
-                  className="px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs border border-red-200 transition-all flex items-center gap-1.5"
+                  className="px-3 py-1.5 rounded-xl bg-red-700 hover:bg-red-800 text-white font-bold text-xs border border-red-500 transition-all flex items-center gap-1.5"
                 >
                   <span></span>
                   <span>Disconnect</span>
@@ -5884,7 +5884,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 <button
                   onClick={connectCoBrowsingSession}
                   disabled={isConnecting}
-                  className="px-3 py-1.5 rounded-xl bg-[#582be8] hover:bg-[#481dd4] text-white font-bold text-xs transition-all flex items-center gap-1.5 shadow-sm"
+                  className="px-3 py-1.5 rounded-xl bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs transition-all flex items-center gap-1.5 shadow-sm"
                 >
                   <span></span>
                   <span>{isConnecting ? 'Connecting...' : 'Connect'}</span>
@@ -5896,10 +5896,10 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             <button
               type="button"
               onClick={() => setShowSessionControls((v) => !v)}
-              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-[11px] transition-all"
+              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] transition-all"
             >
-              <span className="font-bold text-slate-700">Session controls</span>
-              <span className="flex items-center gap-2 text-slate-500">
+              <span className="font-bold text-white uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono-labels)' }}>Session controls</span>
+              <span className="flex items-center gap-2 text-slate-400">
                 <span className="truncate">
                   {selectedLanguage === 'en' ? 'English' : selectedLanguage === 'hi' ? 'हिंदी' : 'मराठी'} · {selectedVoicePersona.charAt(0).toUpperCase() + selectedVoicePersona.slice(1)}
                   {selectedLanguage === 'en' ? ` · ${englishAccent === 'us' ? 'US' : 'Indian'}` : ''}
@@ -5923,7 +5923,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
                     : isSharingPaused
                     ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                    : 'bg-white hover:bg-purple-100 text-slate-800 border border-purple-200'
+                    : 'bg-white hover:bg-slate-100 text-slate-800 border border-slate-200'
                 }`}
               >
                 <span>{isSharingPaused ? 'Resume sharing' : 'Pause sharing'}</span>
@@ -5943,8 +5943,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   !isCoBrowsingConnected
                     ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
                     : screenControlStatus === 'granted'
-                    ? 'bg-purple-600 text-white'
-                    : 'bg-white hover:bg-purple-100 text-slate-800 border border-purple-200'
+                    ? 'bg-[#0f172a] text-white'
+                    : 'bg-white hover:bg-slate-100 text-slate-800 border border-slate-200'
                 }`}
               >
                 <span>{screenControlStatus === 'granted' ? 'Control Active' : 'Grant Control'}</span>
@@ -5961,7 +5961,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     onClick={() => handleLanguageChange(l)}
                     className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
                       selectedLanguage === l
-                        ? 'bg-[#582be8] text-white'
+                        ? 'bg-[#0f172a] text-white'
                         : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
                     }`}
                   >
@@ -5991,7 +5991,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     title={v.sub}
                     className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
                       selectedVoicePersona === v.id
-                        ? 'bg-[#582be8] text-white'
+                        ? 'bg-[#0f172a] text-white'
                         : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
                     }`}
                   >
@@ -6023,7 +6023,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
                       id === 'meta-mms'
                         ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                        : ttsProvider === id ? 'bg-[#582be8] text-white' : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                        : ttsProvider === id ? 'bg-[#0f172a] text-white' : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
                     }`}
                   >
                     {label}
@@ -6048,7 +6048,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       playChime();
                     }}
                     className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
-                      englishAccent === id ? 'bg-[#582be8] text-white' : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                      englishAccent === id ? 'bg-[#0f172a] text-white' : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
                     }`}
                   >
                     {label}
@@ -6108,7 +6108,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       {isSharingPaused ? 'Resume sharing' : 'Pause sharing'}
                     </button>
                     <label className="flex items-center gap-1.5 text-slate-400 cursor-pointer">
-                      <input type="checkbox"checked={showDevPanel} onChange={(e) => setShowDevPanel(e.target.checked)} className="accent-[#582be8]" />
+                      <input type="checkbox"checked={showDevPanel} onChange={(e) => setShowDevPanel(e.target.checked)} className="accent-[#DA291C]" />
                       Under the hood (models, timings)
                     </label>
                   </div>
@@ -6125,16 +6125,16 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <button
                 type="button"
                 onClick={toggleVoiceListening}
-                className={`w-full py-3 px-4 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-2.5 shadow-sm ${
+                className={`w-full py-3 px-4 rounded-full font-bold text-xs transition-all flex items-center justify-center gap-2.5 shadow-sm ${
                   !isCoBrowsingConnected
-                    ? 'bg-slate-100 hover:bg-purple-50 text-slate-700 border border-purple-200'
+                    ? 'bg-white/10 hover:bg-white/20 text-slate-200 border border-white/20'
                     : isListeningVoice
-                    ? 'bg-red-700 hover:bg-red-800 text-white ring-4 ring-red-400/40'
+                    ? 'bg-[#DA291C] hover:bg-[#B91C1C] text-white ring-4 ring-red-400/40'
                     : voiceThinking
                     ? 'bg-amber-700 text-white ring-2 ring-amber-300'
                     : isSpeaking
-                    ? 'bg-purple-700 text-white ring-2 ring-purple-300'
-                    : 'bg-[#582be8] hover:bg-[#481dd4] text-white'
+                    ? 'bg-white/10 text-white ring-2 ring-white/20'
+                    : 'bg-[#DA291C] hover:bg-[#B91C1C] text-white'
                 }`}
               >
                 {(isListeningVoice || isSpeaking) && (
@@ -6195,7 +6195,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 <div className="px-2 py-1 rounded-xl bg-red-50 border border-red-200 text-red-950 text-[11px] flex flex-col gap-0.5">
                   <div className="flex items-center gap-2 text-[11px] text-red-700 tabular-nums font-bold">
                     <span className="size-1.5 rounded-full bg-red-500 animate-ping" />
-                    <span>MIC</span>
+                    <span style={{ fontFamily: 'var(--font-mono-labels)' }}>MIC</span>
                     <div className="flex-1 h-1.5 rounded-full bg-red-200 overflow-hidden">
                       <div
                         ref={micDecibelBarRef}
@@ -6223,9 +6223,9 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
             {/* Live Conversation Transcript */}
             <div className="flex flex-col flex-1 min-h-[90px]">
-              <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 pb-1.5 border-b border-slate-100">
-                <span>Conversation Transcript</span>
-                <span className="text-[11px] font-normal text-slate-400">{chatMessages.length} entries</span>
+              <div className="flex items-center justify-between text-[11px] font-bold text-white pb-1.5 border-b border-white/10">
+                <span className="uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono-labels)' }}>Conversation Transcript</span>
+                <span className="text-[11px] font-normal text-slate-400" style={{ fontFamily: 'var(--font-mono-labels)' }}>{chatMessages.length} entries</span>
               </div>
               
               <div ref={chatBottomRef} tabIndex={0} role="log" aria-label="Conversation with the agent" className="flex-1 min-h-0 overflow-y-auto space-y-2 py-2 pr-1 text-xs">
@@ -6234,13 +6234,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     key={i}
                     className={`p-3 rounded-xl leading-relaxed ${
                       msg.sender === 'agent'
-                        ? 'bg-slate-50 text-slate-800 border border-slate-200'
-                        : 'bg-purple-50/60 text-slate-900 ml-6 border border-purple-100'
+                        ? 'bg-white/5 text-slate-100'
+                        : 'bg-white/10 text-white ml-6 border border-white/10'
                     }`}
                   >
                     <div className="flex justify-between text-[11px] text-slate-400 tabular-nums mb-1">
-                      <span className="font-bold">{msg.sender === 'agent' ? agentLabel(msg.role) : 'You'}</span>
-                      <span>{msg.time}</span>
+                      <span className="font-bold uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono-labels)' }}>{msg.sender === 'agent' ? agentLabel(msg.role) : 'You'}</span>
+                      <span style={{ fontFamily: 'var(--font-mono-labels)' }}>{msg.time}</span>
                     </div>
                     <p>{msg.text}</p>
                   </div>
@@ -6249,7 +6249,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             </div>
 
             {/* Ask Question Input with Mic Button */}
-            <div className="pt-2 border-t border-slate-100 flex gap-2 items-center">
+            <div className="pt-2 border-t border-white/10 flex gap-2 items-center">
               <div className="relative flex-1">
                 <input
                   data-testid="ask-input"
@@ -6266,13 +6266,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       ? 'माईक द्वारे बोला किंवा प्रश्न टाईप करा...'
                       : 'Ask a question or speak via mic...'
                   }
-                  className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#582be8]"
+                  className="w-full pl-3 pr-9 py-2 rounded-xl border border-white/20 bg-white/5 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-[#DA291C]"
                 />
                 <button
                   type="button"
                   onClick={toggleVoiceListening}
                   className={`absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full transition-all ${
-                    isListeningVoice ? 'bg-red-500 text-white animate-pulse' : 'text-slate-400 hover:text-[#582be8]'
+                    isListeningVoice ? 'bg-red-500 text-white animate-pulse' : 'text-slate-400 hover:text-[#DA291C]'
                   }`}
                   title="Speak your question using microphone"
                 >
@@ -6285,7 +6285,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 onClick={handleAskAgent}
                 disabled={!userQuery.trim() || isConnecting}
                 title={isConnecting ? 'Reconnecting…' : undefined}
-                className="px-3.5 py-2 rounded-xl bg-[#582be8] hover:bg-[#481dd4] disabled:opacity-50 text-white font-bold text-xs transition-all flex items-center gap-1"
+                className="px-3.5 py-2 rounded-xl bg-[#DA291C] hover:bg-[#B91C1C] disabled:opacity-50 text-white font-bold text-xs transition-all flex items-center gap-1"
               >
                 <span>{isConnecting ? 'Reconnecting…' : 'Ask'}</span>
               </button>
