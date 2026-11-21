@@ -25,23 +25,32 @@ export function runLoanChecks(doc: LoanDocumentFacts, p: LoanApplicationFacts, o
       add('inconsistent', `Possible mismatch: the document shows a loan amount of ${money(doc.loanAmountRupees)} but your application has ${money(p.loanAmount)}.`, doc.pageOf.loanAmount, 2);
     else add('ok', `Loan amount matches your application (${money(p.loanAmount)}).`, doc.pageOf.loanAmount);
 
-    if (doc.interestRatePercent === null) add('missing', 'The document does not state an interest rate to compare with the one in your application.', doc.pageOf.interestRate, 2);
+    // Interest rate, tenure, and processing fee are fixed by the lender, not editable on step 2
+    // (only the loan-amount tier is), so these findings carry no fixStep — same pattern as
+    // insurance's term-mismatch finding in guardian-checks.ts ("the term is set by the insurer").
+    if (doc.interestRatePercent === null) add('missing', 'The document does not state an interest rate to compare with the one in your application.', doc.pageOf.interestRate);
     else if (doc.interestRatePercent !== p.interestRatePercent)
-      add('inconsistent', `Possible mismatch: the document shows an interest rate of ${doc.interestRatePercent}% but your application shows ${p.interestRatePercent}%.`, doc.pageOf.interestRate, 2);
+      add('inconsistent', `Possible mismatch: the document shows an interest rate of ${doc.interestRatePercent}% but your application shows ${p.interestRatePercent}%.`, doc.pageOf.interestRate);
     else add('ok', `Interest rate matches your application (${p.interestRatePercent}%).`, doc.pageOf.interestRate);
 
     if (doc.tenureMonths !== null && doc.tenureMonths !== p.tenureMonths)
-      add('inconsistent', `Possible mismatch: the document shows a ${doc.tenureMonths}-month tenure but your application is for ${p.tenureMonths} months.`, doc.pageOf.tenure, 2);
+      add('inconsistent', `Possible mismatch: the document shows a ${doc.tenureMonths}-month tenure but your application is for ${p.tenureMonths} months.`, doc.pageOf.tenure);
 
     if (doc.processingFeePercent !== null && doc.processingFeePercent !== p.processingFeePercent)
-      add('inconsistent', `Possible mismatch: the document's processing fee is ${doc.processingFeePercent}% but your application showed ${p.processingFeePercent}%.`, doc.pageOf.processingFee, 2);
+      add('inconsistent', `Possible mismatch: the document's processing fee is ${doc.processingFeePercent}% but your application showed ${p.processingFeePercent}%.`, doc.pageOf.processingFee);
 
-    if (doc.prepaymentPenaltyPercent !== null)
-      add('inconsistent', `Possible omission: the document charges a ${doc.prepaymentPenaltyPercent}% prepayment penalty, which was not disclosed during the application. Ask the lender to confirm.`, doc.pageOf.prepaymentPenalty, 2);
-
+    // Collateral is also a fixed demo value in loanApplicationFacts(), not something step 2 lets
+    // the customer change, so this finding carries no fixStep either.
     if (p.collateralDeclared === 'none' && doc.collateralDescribed && !describesNoCollateral(doc.collateralDescribed))
-      add('inconsistent', `Possible mismatch: you declared no collateral, but the document describes collateral (${doc.collateralDescribed}). Ask the lender which applies.`, doc.pageOf.collateral, 2);
+      add('inconsistent', `Possible mismatch: you declared no collateral, but the document describes collateral (${doc.collateralDescribed}). Ask the lender which applies.`, doc.pageOf.collateral);
   }
+
+  // Fixed rule, stated as a possible issue: an undisclosed prepayment penalty matters regardless of
+  // whether an application comparison is running, so (like insurance's IRDAI rules in
+  // guardian-checks.ts) it runs unconditionally. A penalty of exactly 0% means the document stated
+  // there is no penalty, so only a genuinely positive value is worth flagging.
+  if (doc.prepaymentPenaltyPercent !== null && doc.prepaymentPenaltyPercent > 0)
+    add('inconsistent', `Possible omission: the document charges a ${doc.prepaymentPenaltyPercent}% prepayment penalty, which was not disclosed during the application. Ask the lender to confirm.`, doc.pageOf.prepaymentPenalty);
 
   return out;
 }

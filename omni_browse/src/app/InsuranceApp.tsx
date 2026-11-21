@@ -1990,8 +1990,12 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           /* storage full or blocked: the review still works, it just is not remembered */
         }
       }
+      // Lending's application facts are always fixed demo data (see loanApplicationFacts()), not
+      // something the user progressively fills in the way insurance's profile/nomination fields are,
+      // so there is no "unstarted lending application" state to protect against: the comparison
+      // always runs, unlike insurance's draftHasContent-gated call below.
       const checks = industry === 'lending'
-        ? runLoanChecks(response.review.facts as LoanDocumentFacts, facts as LoanApplicationFacts, { compareApplication: draftHasContent })
+        ? runLoanChecks(response.review.facts as LoanDocumentFacts, facts as LoanApplicationFacts, { compareApplication: true })
         : runChecks(response.review.facts as DocumentFacts, facts as ProposalFacts, { compareApplication: draftHasContent });
       if (!cached) recordModel(response.model, 'document review', response.ms, response.usage); // a reused review made no model call
       setGuardianSection(0);
@@ -4026,7 +4030,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               currentSection={guardianSection}
               reviewedSections={reviewedSections}
               askedQuestions={askedQuestions}
-              comparing={draftHasContent}
+              comparing={industry === 'lending' ? true : draftHasContent}
               allowOwnFile={ALLOW_OWN_FILES}
               canUseDraft={industry !== 'lending' && (maxReachableStep >= 5 || stepIssues[1].length === 0)}
               onFile={(f) => { resetGuardian(); loadPolicyFile(f); }}
