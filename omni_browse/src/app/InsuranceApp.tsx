@@ -3357,14 +3357,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   setMode('cobrowse');
                   setEntry('done');
                 }}
-                className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-slate-200 hover:border-[#582be8] bg-white p-5 shadow-sm transition-colors"
+                className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-slate-200 hover:border-[#DA291C] bg-white p-5 shadow-sm transition-colors"
               >
                 <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Co-browsing agent</div>
-                <div className="text-base font-bold text-[#111827]">Start a new policy</div>
+                <div className="text-base font-bold text-[#0f172a]">Start a new policy</div>
                 <p className="mt-1 text-sm text-slate-600">
                   The voice assistant explains each question and fills your application with you, step by step. You only click where a declaration, signature or payment is yours to make.
                 </p>
-                <span className="mt-3 inline-block text-sm font-semibold text-[#582be8]">Co-browse my application →</span>
+                <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">Co-browse my application →</span>
               </button>
               <button
                 id="entry-review-policy"
@@ -3381,14 +3381,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     },
                   ]);
                 }}
-                className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-slate-200 hover:border-[#582be8] bg-white p-5 shadow-sm transition-colors"
+                className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-transparent bg-[#0f172a] hover:bg-[#1e293b] p-5 shadow-sm transition-colors"
               >
-                <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Independent reviewer · Integrity Guardian</div>
-                <div className="text-base font-bold text-[#111827]">Review a policy</div>
-                <p className="mt-1 text-sm text-slate-600">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-white">Independent reviewer · Integrity Guardian</div>
+                <div className="text-base font-bold text-white">Review a policy</div>
+                <p className="mt-1 text-sm text-slate-300">
                   Review a proposed policy (this demo uses sample documents). Integrity Guardian explains it section by section, checks it against your application and the rules, and answers every question with page references.
                 </p>
-                <span className="mt-3 inline-block text-sm font-semibold text-[#582be8]">Review my policy →</span>
+                <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">Review my policy →</span>
               </button>
             </div>
             <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-4 text-center text-xs text-slate-500">
