@@ -37,7 +37,7 @@ export function MaskedIdField({ label, value, placeholder, onChange, mask, sanit
   return (
     <label
       data-sensitive="true"
-      className={`flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white border text-xs min-w-0 ${
+      className={`flex items-center gap-1.5 px-2 py-1 rounded-full bg-white border text-xs min-w-0 ${
         invalid ? 'border-red-300' : 'border-slate-200 focus-within:border-[#582be8]'
       }`}
       title={invalid ? `Check the ${label} number` : undefined}
@@ -55,6 +55,7 @@ export function MaskedIdField({ label, value, placeholder, onChange, mask, sanit
         onBlur={() => setFocused(false)}
         onChange={(e) => onChange(sanitize(e.target.value))}
         className="min-w-0 flex-1 bg-transparent outline-none font-bold tracking-wider tabular-nums text-slate-800 placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400"
+        style={{ fontFamily: 'var(--font-mono-labels)' }}
       />
       {fromSample && !focused && value && (
         <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 shrink-0">sample</span>

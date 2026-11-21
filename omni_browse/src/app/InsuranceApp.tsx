@@ -4005,7 +4005,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-semibold text-slate-900">Read a sample document</span>
-                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-white text-slate-600 border border-slate-200">
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-white text-slate-600 border border-slate-200">
                         Original stays in your browser</span>
                     </div>
                     <p className="text-[11px] text-slate-600 line-clamp-2">
@@ -4018,7 +4018,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     id="button-sample-pan"
                     type="button"
                     onClick={() => handleRunSampleKycOcr('pan')}
-                    className="flex-1 sm:flex-none px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
+                    className="flex-1 sm:flex-none px-3 py-1.5 rounded-full bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
                   >
                     <span></span>
                     <span>Sample PAN Card</span>
@@ -4027,7 +4027,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     id="button-sample-aadhaar"
                     type="button"
                     onClick={() => handleRunSampleKycOcr('aadhaar')}
-                    className="flex-1 sm:flex-none px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
+                    className="flex-1 sm:flex-none px-3 py-1.5 rounded-full bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
                   >
                     <span></span>
                     <span>Masked Aadhaar</span>
@@ -4036,7 +4036,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     id="button-sample-salary-slip"
                     type="button"
                     onClick={() => handleRunSampleKycOcr('salary-slip')}
-                    className="flex-1 sm:flex-none px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
+                    className="flex-1 sm:flex-none px-3 py-1.5 rounded-full bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
                   >
                     <span></span>
                     <span>Salary Slip</span>
@@ -4060,7 +4060,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 <button
                   type="button"
                   onClick={() => uploadInputRef.current?.click()}
-                  className="px-3 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-[11px]"
+                  className="px-3 py-1 rounded-full bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-[11px]"
                 >
                   Choose a PNG, JPEG or one-page PDF
                 </button>
@@ -4190,7 +4190,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         e.stopPropagation();
                         triggerFieldGuidance('field-full-name');
                       }}
-                      className="text-[11px] text-[#582be8] hover:underline font-semibold transition-colors flex items-center gap-1"
+                      className="text-[11px] text-[#DA291C] hover:underline font-semibold transition-colors flex items-center gap-1"
                     >
                       <span>Hear guidance</span>
                     </button>
@@ -4241,7 +4241,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         e.stopPropagation();
                         triggerFieldGuidance('field-dob');
                       }}
-                      className="text-[11px] text-[#582be8] hover:underline font-semibold transition-colors flex items-center gap-1"
+                      className="text-[11px] text-[#DA291C] hover:underline font-semibold transition-colors flex items-center gap-1"
                     >
                       <span>Hear guidance</span>
                     </button>
@@ -4281,7 +4281,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         e.stopPropagation();
                         triggerFieldGuidance('field-gender');
                       }}
-                      className="text-[11px] text-[#582be8] hover:underline font-semibold transition-colors flex items-center gap-1"
+                      className="text-[11px] text-[#DA291C] hover:underline font-semibold transition-colors flex items-center gap-1"
                     >
                       <span>Hear guidance</span>
                     </button>
@@ -4299,8 +4299,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         }}
                         className={`flex-1 py-2.5 px-3 rounded-xl border text-xs font-semibold transition-all ${
                           profile.gender === g
-                            ? 'border-[#582be8] bg-purple-50 text-[#582be8] ring-2 ring-purple-200'
-                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                            ? 'border-[#0f172a] bg-[#0f172a] text-white'
+                            : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
                         }`}
                       >
                         {g}
@@ -4337,7 +4337,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         e.stopPropagation();
                         triggerFieldGuidance('field-annual-income');
                       }}
-                      className="text-[11px] text-[#582be8] hover:underline font-semibold transition-colors flex items-center gap-1"
+                      className="text-[11px] text-[#DA291C] hover:underline font-semibold transition-colors flex items-center gap-1"
                     >
                       <span>Hear guidance</span>
                     </button>
@@ -4386,7 +4386,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         <span>Why?</span>
                       </button>
                     </div>
-                    <span className="text-[11px] text-[#582be8] font-bold"> Auto-guidance</span>
+                    <span className="text-[11px] text-[#DA291C] font-bold"> Auto-guidance</span>
                   </div>
                   <div className="flex gap-2">
                     <button
@@ -4399,8 +4399,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       }}
                       className={`flex-1 py-2.5 px-3 rounded-xl border text-xs font-semibold transition-all ${
                         profile.isSmoker === false
-                          ? 'border-emerald-500 bg-emerald-50 text-emerald-800 ring-2 ring-emerald-200'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                          ? 'border-[#0f172a] bg-[#0f172a] text-white'
+                          : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
                       }`}
                     >
                       {profile.isSmoker === false ? '✓ ' : ''}Non-Smoker (20% Discount)
@@ -4415,8 +4415,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       }}
                       className={`flex-1 py-2.5 px-3 rounded-xl border text-xs font-semibold transition-all ${
                         profile.isSmoker === true
-                          ? 'border-orange-500 bg-orange-50 text-orange-800 ring-2 ring-orange-200'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                          ? 'border-[#0f172a] bg-[#0f172a] text-white'
+                          : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
                       }`}
                     >
                       Smoker / Tobacco
@@ -4436,7 +4436,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 >
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-slate-700 font-semibold">City & PIN Code</label>
-                    <span className="text-[11px] text-[#582be8] font-bold"> Auto-guidance</span>
+                    <span className="text-[11px] text-[#DA291C] font-bold"> Auto-guidance</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <input
@@ -4525,7 +4525,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     onChange={(v) => setProfile((p) => ({ ...p, mobileNumber: v }))}
                   />
                 </div>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 shrink-0">
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 shrink-0">
                   Masked from OmniCB Agent</span>
               </div>
 
@@ -4538,7 +4538,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       if (first) triggerFieldGuidance(first.id);
                     }
                   }}
-                  className="px-5 py-2 rounded-xl bg-[#582be8] hover:bg-[#481dd4] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
+                  className="px-5 py-2 rounded-full bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
                 >
                   <span>Continue to Step 2: Cover & Riders</span>
                   <span>→</span>
@@ -5302,7 +5302,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   onClick={() => {
                     if (goToStep(4)) setIdleSeconds(0);
                   }}
-                  className="px-6 py-3 rounded-xl bg-[#582be8] hover:bg-[#481dd4] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
+                  className="px-6 py-3 rounded-full bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
                 >
                   <span>Continue to Step 4: Medical Disclosures</span>
                   <span>→</span>
@@ -5379,7 +5379,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <div className="text-slate-700">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-[#111827] block mb-0.5">Section 45 Statutory Declaration & Claim Guarantee</span>
-                      <span className="text-[11px] text-[#582be8] font-bold"> Auto-guidance</span>
+                      <span className="text-[11px] text-[#DA291C] font-bold"> Auto-guidance</span>
                     </div>
                     <span>I declare that all health disclosures are authentic. After 3 continuous policy years, Section 45 protects against claim rejection.</span>
                   </div>
@@ -5398,7 +5398,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   onClick={() => {
                     if (!goToStep(5)) triggerFieldGuidance('field-section-45');
                   }}
-                  className="px-6 py-3 rounded-xl bg-[#582be8] hover:bg-[#481dd4] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
+                  className="px-6 py-3 rounded-full bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
                 >
                   <span>Review & Issue Policy (Step 5)</span>
                   <span>→</span>
