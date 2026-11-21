@@ -144,8 +144,8 @@ test('AC-05 An uploaded policy is read in the browser and answers cite the page'
 
 test('AC-06 The agent can use a screenshot of the screen', async () => {
   await page.waitForTimeout(4000);
-  const reply = await ask('Look at my screen: what colour is the Continue to Step 2 button?', (r) => /purple|violet|blue|indigo/i.test(r));
-  expect(reply).toMatch(/purple|violet|blue|indigo/i);
+  const reply = await ask('Look at my screen: what colour is the Continue to Step 2 button?', (r) => /red|crimson|scarlet|maroon/i.test(r));
+  expect(reply).toMatch(/red|crimson|scarlet|maroon/i);
 });
 
 test('AC-07 A material answer the agent enters waits for Confirm or Undo', async () => {

@@ -42,7 +42,7 @@ function buildPrompt(p: PolicyInput): string {
   const riders = p.riders.length ? p.riders.join(', ') : 'none';
   return (
     `A clean, premium insurance policy summary card for "NexaSure Flexi Shield", pure term life insurance, India. ` +
-    `Flat modern design, deep purple (#582be8) and white, subtle rounded card on a soft gradient background, a small shield icon, no people, no photos. ` +
+    `Flat modern design, ink navy (#0f172a) and white with a red (#DA291C) accent, subtle rounded card on a soft gradient background, a small shield icon, no people, no photos. ` +
     `The card must show this exact text, clearly legible, in this order:\n` +
     `Title: NexaSure Flexi Shield\n` +
     `Policyholder: ${p.policyholder}\n` +

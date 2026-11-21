@@ -18,7 +18,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={`h-full ${inter.variable} ${jetbrainsMono.variable}`}>
-      <body className="min-h-full flex flex-col antialiased selection:bg-purple-200 selection:text-purple-950">
+      <body className="min-h-full flex flex-col antialiased selection:bg-red-200 selection:text-red-950">
         {children}
       </body>
     </html>

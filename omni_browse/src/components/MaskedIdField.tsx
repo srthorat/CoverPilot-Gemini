@@ -38,7 +38,7 @@ export function MaskedIdField({ label, value, placeholder, onChange, mask, sanit
     <label
       data-sensitive="true"
       className={`flex items-center gap-1.5 px-2 py-1 rounded-full bg-white border text-xs min-w-0 ${
-        invalid ? 'border-red-300' : 'border-slate-200 focus-within:border-[#582be8]'
+        invalid ? 'border-red-300' : 'border-slate-200 focus-within:border-[#DA291C]'
       }`}
       title={invalid ? `Check the ${label} number` : undefined}
     >
