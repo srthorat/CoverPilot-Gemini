@@ -3771,7 +3771,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             role="tab"
             aria-selected={mode === m}
             onClick={() => setMode(m)}
-            className={`px-3 py-1.5 rounded-t-lg font-semibold border border-b-0 ${mode === m ? 'bg-white text-[#582be8] border-slate-300' : 'bg-slate-100 text-slate-500 border-transparent hover:text-slate-700'}`}
+            className={`px-3 py-1.5 rounded-t-lg font-semibold border border-b-0 ${mode === m ? 'bg-white text-[#DA291C] border-slate-300 shadow-[inset_0_-2px_0_0_#DA291C]' : 'bg-slate-100 text-slate-500 border-transparent hover:text-slate-700'}`}
           >
             {label}
           </button>
@@ -3789,11 +3789,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               aria-current={activeStep === 1 ? 'step' : undefined}
               onClick={() => goToStep(1)}
               className={`flex items-center gap-2 transition-all whitespace-nowrap ${
-                activeStep === 1 ? 'text-[#582be8] font-bold' : activeStep > 1 ? 'text-emerald-700 font-semibold' : 'text-slate-400'
+                activeStep === 1 ? 'text-[#DA291C] font-bold' : activeStep > 1 ? 'text-emerald-700 font-semibold' : 'text-slate-400'
               }`}
             >
               <span className={`size-6 rounded-full flex items-center justify-center text-xs font-bold ${
-                activeStep > 1 ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : activeStep === 1 ? 'bg-[#582be8] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
+                activeStep > 1 ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : activeStep === 1 ? 'bg-[#DA291C] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
               }`}>
                 {activeStep > 1 ? '✓' : '1'}</span>
               <span>1. Profile & Eligibility</span>
@@ -3807,11 +3807,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               aria-current={activeStep === 2 ? 'step' : undefined}
               onClick={() => goToStep(2)}
               className={`flex items-center gap-2 transition-all whitespace-nowrap ${
-                activeStep === 2 ? 'text-[#582be8] font-bold' : activeStep > 2 ? 'text-emerald-700 font-semibold' : 'text-slate-400'
+                activeStep === 2 ? 'text-[#DA291C] font-bold' : activeStep > 2 ? 'text-emerald-700 font-semibold' : 'text-slate-400'
               }`}
             >
               <span className={`size-6 rounded-full flex items-center justify-center text-xs font-bold ${
-                activeStep > 2 ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : activeStep === 2 ? 'bg-[#582be8] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
+                activeStep > 2 ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : activeStep === 2 ? 'bg-[#DA291C] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
               }`}>
                 {activeStep > 2 ? '✓' : '2'}</span>
               <span>2. Cover & Riders</span>
@@ -3825,11 +3825,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               aria-current={activeStep === 3 ? 'step' : undefined}
               onClick={() => goToStep(3)}
               className={`flex items-center gap-2 transition-all whitespace-nowrap ${
-                activeStep === 3 ? 'text-[#582be8] font-bold' : activeStep > 3 ? 'text-emerald-700 font-semibold' : 'text-slate-400'
+                activeStep === 3 ? 'text-[#DA291C] font-bold' : activeStep > 3 ? 'text-emerald-700 font-semibold' : 'text-slate-400'
               }`}
             >
               <span className={`size-6 rounded-full flex items-center justify-center text-xs font-bold ${
-                activeStep > 3 ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : activeStep === 3 ? 'bg-[#582be8] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
+                activeStep > 3 ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : activeStep === 3 ? 'bg-[#DA291C] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
               }`}>
                 {activeStep > 3 ? '✓' : '3'}</span>
               <span>3. Beneficiary & MWPA Trust</span>
@@ -3843,11 +3843,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               aria-current={activeStep === 4 ? 'step' : undefined}
               onClick={() => goToStep(4)}
               className={`flex items-center gap-2 transition-all whitespace-nowrap ${
-                activeStep === 4 ? 'text-[#582be8] font-bold' : activeStep > 4 ? 'text-emerald-700 font-semibold' : 'text-slate-400'
+                activeStep === 4 ? 'text-[#DA291C] font-bold' : activeStep > 4 ? 'text-emerald-700 font-semibold' : 'text-slate-400'
               }`}
             >
               <span className={`size-6 rounded-full flex items-center justify-center text-xs font-bold ${
-                activeStep > 4 ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : activeStep === 4 ? 'bg-[#582be8] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
+                activeStep > 4 ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : activeStep === 4 ? 'bg-[#DA291C] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
               }`}>
                 {activeStep > 4 ? '✓' : '4'}</span>
               <span>4. Underwriting & Declarations</span>
@@ -3861,11 +3861,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               aria-current={activeStep === 5 ? 'step' : undefined}
               onClick={() => goToStep(5)}
               className={`flex items-center gap-2 transition-all whitespace-nowrap ${
-                activeStep === 5 ? 'text-[#582be8] font-bold' : 'text-slate-400'
+                activeStep === 5 ? 'text-[#DA291C] font-bold' : 'text-slate-400'
               }`}
             >
               <span className={`size-6 rounded-full flex items-center justify-center text-xs font-bold ${
-                activeStep === 5 ? 'bg-[#582be8] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
+                activeStep === 5 ? 'bg-[#DA291C] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
               }`}>
                 5</span>
               <span>5. Policy Schedule & Terms</span>
