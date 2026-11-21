@@ -3314,7 +3314,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         <div className="fixed inset-0 z-[60] bg-[#f8fafc] overflow-y-auto" id="entry-chooser">
           <div className="min-h-full flex flex-col items-center justify-center gap-6 px-4 py-8">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand/nexasure-mark.png" alt="NexaSure" className="w-48 rounded-2xl shadow-sm" />
+            <img src="/brand/velox-coverpilot-mark.png" alt="CoverPilot by Velox AI" className="w-32 rounded-3xl shadow-lg" />
+            <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <span className="size-1.5 rounded-full bg-[#DA291C]" />
+              <span>CoverPilot by Velox AI</span>
+            </div>
             <div className="text-center">
               <h1 className="text-xl font-bold text-[#111827]">What would you like to do?</h1>
               <p className="text-sm text-slate-500">One voice assistant, two ways to help. Demo product, not a real insurer.</p>
@@ -3405,7 +3409,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         <div className="w-full px-4 lg:px-6 py-1.5 flex flex-col items-start lg:flex-row lg:items-center justify-between gap-2 lg:gap-3">
           <div className="flex items-center gap-3 min-w-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand/nexasure-mark.png" alt="NexaSure logo" width={54} height={44} className="h-11 w-auto rounded-lg shadow-sm" />
+            <img src="/brand/velox-coverpilot-mark.png" alt="CoverPilot by Velox AI" width={44} height={44} className="h-11 w-auto rounded-lg shadow-sm" />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-x-2">
                 <span className="text-lg font-bold tracking-tight text-[#111827]">NexaSure</span>
