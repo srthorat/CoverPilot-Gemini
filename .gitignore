@@ -37,6 +37,7 @@ pnpm-debug.log*
 
 # Superpowers / system generated
 .superpowers/
+.worktrees/
 .gstack/
 En-Notified-*.pdf
 support/docs/rehearsal/
