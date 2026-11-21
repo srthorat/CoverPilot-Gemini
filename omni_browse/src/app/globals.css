@@ -1,13 +1,14 @@
 @import "tailwindcss";
 
 :root {
-  --primary-nx: #582be8;
-  --primary-nx-hover: #481dd4;
-  --primary-nx-dark: #1e104f;
+  --primary-nx: #DA291C;
+  --primary-nx-hover: #B91C1C;
+  --ink: #0f172a;
   --accent-green: #059669;
   --bg-slate: #f8fafc;
   --border-subtle: #e2e8f0;
   --text-main: #0f172a;
+  --font-mono-labels: var(--font-jetbrains-mono), ui-monospace, "SFMono-Regular", Menlo, monospace;
 }
 
 body {
