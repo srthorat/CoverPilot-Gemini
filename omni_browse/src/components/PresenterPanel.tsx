@@ -88,7 +88,7 @@ const TIMELINE: Array<{ key: keyof TurnMarks; label: string; color: string }> = 
   { key: 'ack', label: 'Ack', color: 'bg-yellow-400' },
   { key: 'firstToken', label: 'First token', color: 'bg-green-400' },
   { key: 'firstAudio', label: 'First audio', color: 'bg-blue-400' },
-  { key: 'verified', label: `${roleLabel('judge')} verified`, color: 'bg-purple-400' },
+  { key: 'verified', label: `${roleLabel('judge')} verified`, color: 'bg-slate-400' },
 ];
 
 function Timeline({ marks }: { marks: TurnMarks }) {
@@ -97,13 +97,13 @@ function Timeline({ marks }: { marks: TurnMarks }) {
   const offsets = TIMELINE.map((s) => ({ ...s, ms: marks[s.key] != null ? (marks[s.key] as number) - origin : null }));
   const scale = Math.max(1000, ...offsets.map((o) => o.ms ?? 0));
   return (
-    <div className="bg-[#1a1035] rounded-lg p-2.5 mb-2">
+    <div className="bg-white/5 rounded-lg p-2.5 mb-2">
       <div className="text-[10px] text-slate-400 mb-1.5">Turn timeline (from end of speech)</div>
       <div className="space-y-1.5">
         {offsets.map((o) => (
           <div key={o.key} className="flex items-center gap-2 text-[10px]">
             <span className="w-24 shrink-0 text-slate-300">{o.label}</span>
-            <div className="flex-1 h-2 rounded bg-[#0d0921] overflow-hidden">
+            <div className="flex-1 h-2 rounded bg-[#0f172a] overflow-hidden">
               {o.ms != null && <div className={`h-full ${o.color}`} style={{ width: `${Math.min(100, (o.ms / scale) * 100)}%` }} />}
             </div>
             <span className="w-14 shrink-0 text-right tabular-nums text-slate-200">{o.ms != null ? `${o.ms} ms` : '—'}</span>
@@ -138,19 +138,19 @@ export function PresenterPanel({ turns, memoryFacts, agentState, stats, usage, c
   const verdicts = stats.approve + stats.amend + stats.reject + stats.error;
 
   return (
-    <div className="w-[400px] shrink-0 bg-[#0d0921] text-white flex flex-col overflow-hidden border-l border-purple-900/40 font-mono text-xs">
+    <div className="w-[400px] shrink-0 bg-[#0f172a] text-white flex flex-col overflow-hidden border-l border-white/10 font-mono text-xs">
       {/* Header */}
-      <div className="px-4 py-3 bg-[#1a0f42] border-b border-purple-900/40">
+      <div className="px-4 py-3 bg-[#0f172a] border-b border-white/10">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-2 h-2 rounded-full bg-purple-500 animate-pulse" />
-            <span className="font-bold text-purple-200 text-[11px] uppercase tracking-widest">Agent Internals</span>
+            <div className="w-2 h-2 rounded-full bg-slate-400 animate-pulse" />
+            <span className="font-bold text-white text-[11px] uppercase tracking-widest">Agent Internals</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span
               className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
                 agentState === 'speaking'
-                  ? 'bg-purple-600 text-white'
+                  ? 'bg-white/10 text-white'
                   : agentState === 'thinking'
                   ? 'bg-yellow-600/80 text-yellow-100'
                   : 'bg-slate-700 text-slate-300'
@@ -166,7 +166,7 @@ export function PresenterPanel({ turns, memoryFacts, agentState, stats, usage, c
           </span>
         </div>
         <div className="mt-1.5 flex items-center gap-1.5 text-[10px]">
-          <span className="px-1.5 py-0.5 rounded bg-[#1a1035] text-slate-300">⛔ {stats.interrupts} barge-in{stats.interrupts === 1 ? '' : 's'}</span>
+          <span className="px-1.5 py-0.5 rounded bg-white/5 text-slate-300">⛔ {stats.interrupts} barge-in{stats.interrupts === 1 ? '' : 's'}</span>
           <span className="px-1.5 py-0.5 rounded bg-green-400/10 text-green-400">✓ {stats.approve}</span>
           <span className="px-1.5 py-0.5 rounded bg-blue-400/10 text-blue-400">✎ {stats.amend}</span>
           <span className="px-1.5 py-0.5 rounded bg-red-400/10 text-red-400">✗ {stats.reject}</span>
@@ -238,12 +238,12 @@ export function PresenterPanel({ turns, memoryFacts, agentState, stats, usage, c
         {/* Current turn */}
         {latest && (
           <section>
-            <div className="text-[10px] text-purple-400 font-bold uppercase tracking-wider mb-1.5">
+            <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1.5">
               Turn #{latest.turnId}
             </div>
 
             {/* User text */}
-            <div className="bg-[#1a1035] rounded-lg p-2.5 mb-2">
+            <div className="bg-white/5 rounded-lg p-2.5 mb-2">
               <div className="text-[10px] text-slate-400 mb-1">
                 {latest.source === 'voice' ? `🎙 ${roleLabel('asr')}` : '⌨ Text input'}
               </div>
@@ -253,18 +253,18 @@ export function PresenterPanel({ turns, memoryFacts, agentState, stats, usage, c
             {/* KB chunks */}
             {latest.kbChunks && latest.kbChunks.length > 0 && (
               <div className="mb-2">
-                <div className="text-[10px] text-purple-400 mb-1">📚 KB chunks (BM25, {latest.kbChunks.length} retrieved)</div>
+                <div className="text-[10px] text-slate-400 mb-1">📚 KB chunks (BM25, {latest.kbChunks.length} retrieved)</div>
                 <div className="space-y-1">
                   {latest.kbChunks.map((chunk, i) => (
-                    <div key={i} className="bg-[#1a1035] rounded px-2 py-1.5">
+                    <div key={i} className="bg-white/5 rounded px-2 py-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-slate-300 text-[11px] truncate">{chunk.label}</span>
-                        <span className="text-purple-400 text-[10px] font-bold shrink-0">score {chunk.score.toFixed(2)}</span>
+                        <span className="text-slate-400 text-[10px] font-bold shrink-0">score {chunk.score.toFixed(2)}</span>
                       </div>
                       {chunk.terms && chunk.terms.length > 0 && (
                         <div className="mt-1 flex flex-wrap gap-1">
                           {chunk.terms.map((t) => (
-                            <span key={t} className="text-[10px] px-1.5 py-0 rounded bg-purple-900/60 text-purple-200 font-sans">
+                            <span key={t} className="text-[10px] px-1.5 py-0 rounded bg-white/10 text-white font-sans">
                               {t}
                             </span>
                           ))}
@@ -302,10 +302,10 @@ export function PresenterPanel({ turns, memoryFacts, agentState, stats, usage, c
 
             {latest.memoryAdded && latest.memoryAdded.length > 0 && (
               <div className="mb-2">
-                <div className="text-[10px] text-purple-400 mb-1">🧠 Remembered this turn ({latest.memoryAdded.length})</div>
+                <div className="text-[10px] text-slate-400 mb-1">🧠 Remembered this turn ({latest.memoryAdded.length})</div>
                 <div className="space-y-1">
                   {latest.memoryAdded.map((f, i) => (
-                    <div key={i} className="bg-[#1a1035] rounded px-2 py-1 text-[10px] text-slate-200 leading-relaxed">+ {f}</div>
+                    <div key={i} className="bg-white/5 rounded px-2 py-1 text-[10px] text-slate-200 leading-relaxed">+ {f}</div>
                   ))}
                 </div>
               </div>
@@ -315,21 +315,21 @@ export function PresenterPanel({ turns, memoryFacts, agentState, stats, usage, c
             {(latest.ackMs != null || latest.ttftMs != null || latest.totalMs != null) && (
               <div className="flex gap-2 mb-2">
                 {latest.ackMs != null && (
-                  <div className="bg-[#1a1035] rounded px-2 py-1.5 flex-1 text-center">
+                  <div className="bg-white/5 rounded px-2 py-1.5 flex-1 text-center">
                     <div className="text-[9px] text-slate-400 uppercase">Ack</div>
                     <div className="text-[15px] font-bold text-yellow-400">{latest.ackMs}</div>
                     <div className="text-[9px] text-slate-500">ms</div>
                   </div>
                 )}
                 {latest.ttftMs != null && (
-                  <div className="bg-[#1a1035] rounded px-2 py-1.5 flex-1 text-center">
+                  <div className="bg-white/5 rounded px-2 py-1.5 flex-1 text-center">
                     <div className="text-[9px] text-slate-400 uppercase">TTFT</div>
                     <div className="text-[15px] font-bold text-green-400">{latest.ttftMs}</div>
                     <div className="text-[9px] text-slate-500">ms</div>
                   </div>
                 )}
                 {latest.totalMs != null && (
-                  <div className="bg-[#1a1035] rounded px-2 py-1.5 flex-1 text-center">
+                  <div className="bg-white/5 rounded px-2 py-1.5 flex-1 text-center">
                     <div className="text-[9px] text-slate-400 uppercase">Total</div>
                     <div className="text-[15px] font-bold text-blue-400">{latest.totalMs}</div>
                     <div className="text-[9px] text-slate-500">ms</div>
@@ -362,12 +362,12 @@ export function PresenterPanel({ turns, memoryFacts, agentState, stats, usage, c
         {/* Memory facts */}
         {memoryFacts.length > 0 && (
           <section>
-            <div className="text-[10px] text-purple-400 font-bold uppercase tracking-wider mb-1.5">
+            <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1.5">
               🧠 Customer Memory ({memoryFacts.length} facts · SQLite)
             </div>
             <div className="space-y-1 max-h-36 overflow-y-auto">
               {memoryFacts.slice(-8).map((fact, i) => (
-                <div key={i} className="bg-[#1a1035] rounded px-2 py-1 text-[10px] text-slate-300 leading-relaxed">
+                <div key={i} className="bg-white/5 rounded px-2 py-1 text-[10px] text-slate-300 leading-relaxed">
                   {fact}
                 </div>
               ))}
@@ -383,7 +383,7 @@ export function PresenterPanel({ turns, memoryFacts, agentState, stats, usage, c
             </div>
             <div className="space-y-1">
               {older.map((t) => (
-                <div key={t.turnId} className="bg-[#1a1035]/60 rounded px-2 py-1.5">
+                <div key={t.turnId} className="bg-white/[0.03] rounded px-2 py-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] text-slate-400">
                       #{t.turnId} {t.source === 'voice' ? '🎙' : '⌨'}
@@ -414,7 +414,7 @@ export function PresenterPanel({ turns, memoryFacts, agentState, stats, usage, c
       </div>
 
       {/* Footer */}
-      <div className="px-3 py-2 bg-[#1a0f42] border-t border-purple-900/40 text-[9px] text-purple-400/60 text-center">
+      <div className="px-3 py-2 bg-[#0f172a] border-t border-white/10 text-[9px] text-slate-500 text-center">
         {runtimeStrip()} · Pipecat 1.14.0
       </div>
     </div>

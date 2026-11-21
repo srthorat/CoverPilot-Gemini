@@ -6817,7 +6817,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
   if (presenterMode) {
     return (
-      <div className="flex h-screen overflow-hidden bg-[#0d0921]">
+      <div className="flex h-screen overflow-hidden bg-[#0f172a]">
         <div className="flex-1 min-w-0 overflow-hidden">{pageContent}</div>
         <PresenterPanel turns={turns} memoryFacts={memoryFacts} agentState={agentState} stats={sessionStats} usage={modelUsage} cases={cases} onDownloadCase={downloadCase} />
       </div>

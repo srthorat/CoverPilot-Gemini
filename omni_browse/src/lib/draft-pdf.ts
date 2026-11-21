@@ -307,7 +307,7 @@ function makeWatermark(): string | null {
   if (!ctx) return null;
   ctx.translate(size / 2, size / 2);
   ctx.rotate((-30 * Math.PI) / 180);
-  ctx.fillStyle = 'rgb(88,43,232)';
+  ctx.fillStyle = 'rgb(218,41,28)';
   ctx.font = 'bold 300px Helvetica, Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -326,7 +326,7 @@ export async function buildDraftSummaryPdf(d: DraftSummary): Promise<Blob> {
   const L = 15;
   const W = 180;
   const BOTTOM = 276;
-  const PURPLE: [number, number, number] = [88, 43, 232];
+  const RED: [number, number, number] = [218, 41, 28];
   const INK: [number, number, number] = [27, 31, 51];
   const GREY: [number, number, number] = [90, 95, 122];
   const RULE: [number, number, number] = [201, 198, 216];
@@ -356,7 +356,7 @@ export async function buildDraftSummaryPdf(d: DraftSummary): Promise<Blob> {
     doc.setFontSize(first ? 7.6 : 7.4);
     const meta = first ? [`Proposal no. ${d.draftNumber}`, 'Policy no. to be allotted on issuance', 'UIN 000N001V01 (demo)'] : [`Proposal no. ${d.draftNumber} · Flexi Shield · UIN 000N001V01 (demo)`];
     meta.forEach((m, i) => doc.text(m, L + W, 13 + i * 3.6, { align: 'right' }));
-    doc.setDrawColor(...PURPLE);
+    doc.setDrawColor(...RED);
     doc.setLineWidth(0.6);
     const ly = first ? 29 : 23;
     doc.line(L, ly, L + W, ly);
@@ -447,7 +447,7 @@ export async function buildDraftSummaryPdf(d: DraftSummary): Promise<Blob> {
         y += 2;
         doc.setFillColor(239, 234, 255);
         doc.rect(L, y, W, 6.4, 'F');
-        doc.setFillColor(...PURPLE);
+        doc.setFillColor(...RED);
         doc.rect(L, y, 0.9, 6.4, 'F');
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(10.4);
