@@ -7,7 +7,7 @@ import test from 'node:test';
 import { buildDraftSummaryLines, DRAFT_NOTICE, DRAFT_TITLE, FOOTER_TEXT, UIN_TEXT, type DraftSummary } from './draft-pdf.ts';
 import { POLICY_HEADINGS, TERMS_1, TERMS_2 } from './policy-structure.ts';
 
-const logoDataUrl = 'data:image/png;base64,' + fs.readFileSync(path.resolve(import.meta.dirname, '../../public/brand/nexasure-mark.png')).toString('base64');
+const logoDataUrl = 'data:image/png;base64,' + fs.readFileSync(path.resolve(import.meta.dirname, '../../public/brand/velox-coverpilot-mark.png')).toString('base64');
 
 const sample: DraftSummary = {
   draftNumber: 'NXP-7KQ2M9XD',

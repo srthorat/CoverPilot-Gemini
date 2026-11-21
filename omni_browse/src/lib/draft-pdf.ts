@@ -40,7 +40,7 @@ export interface DraftSummary {
   appointeeRelation?: string;
   mwpaTrust?: boolean;
   sumAssuredRupees?: number;
-  logoDataUrl?: string; // PNG data URL; fetched from /brand/nexasure-mark.png in the browser when absent
+  logoDataUrl?: string; // PNG data URL; fetched from /brand/velox-coverpilot-mark.png in the browser when absent
   watermarkDataUrl?: string; // PNG for the SAMPLE watermark; drawn on a canvas in the browser when absent (none in node)
 }
 
@@ -285,7 +285,7 @@ export function buildDraftSummaryLines(d: DraftSummary): string[] {
 
 async function loadLogo(d: DraftSummary): Promise<string> {
   if (d.logoDataUrl) return d.logoDataUrl;
-  const res = await fetch('/brand/nexasure-mark.png');
+  const res = await fetch('/brand/velox-coverpilot-mark.png');
   if (!res.ok) throw new Error('Could not load the NexaSure logo for the document.');
   const blob = await res.blob();
   return await new Promise<string>((resolve, reject) => {
