@@ -3409,7 +3409,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-x-2">
                 <span className="text-lg font-bold tracking-tight text-[#111827]">NexaSure</span>
-                <span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-purple-50 text-[#582be8] border border-purple-200">
+                <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-red-50 text-[#DA291C] border border-red-200">
                   Life Flexi Shield</span>
               </div>
               <p className="text-[11px] text-slate-500 truncate max-w-[36rem]">AI-first digital insurance company · Demo product, not a real insurer</p>
@@ -3418,13 +3418,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
           <div className="flex items-center gap-2 flex-wrap lg:justify-end">
             {/* Language switcher */}
-            <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+            <div className="flex items-center gap-0.5 bg-[#0f172a] p-0.5 rounded-full">
               {([['en', 'English'], ['hi', 'हिंदी'], ['mr', 'मराठी']] as const).map(([l, label]) => (
                 <button
                   key={l}
                   onClick={() => handleLanguageChange(l)}
-                  className={`px-2 py-1 rounded text-[11px] font-bold transition-all ${
-                    selectedLanguage === l ? 'bg-[#582be8] text-white' : 'text-slate-600 hover:text-slate-900'
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all ${
+                    selectedLanguage === l ? 'bg-white text-[#0f172a]' : 'text-white/70 hover:text-white'
                   }`}
                 >
                   {label}
@@ -3434,7 +3434,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             {/* Audio Unmute & Test Button */}
             <button
               onClick={testAndUnmuteAudio}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
               title="Click to enable sound and test voice"
             >
               <span>Test audio</span>
@@ -3443,7 +3443,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             {/* Policy Evidence Drawer Toggle */}
             <button
               onClick={() => setShowEvidenceDrawer(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
               title="View verbatim IRDAI policy clauses & verified citations"
             >
               <span>Policy Evidence</span>
@@ -3453,7 +3453,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             <button
               id="btn-terms-conditions"
               onClick={() => setShowTermsDrawer(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
               title="View statutory Terms and Conditions & IRDAI consumer protections"
             >
               <span>Terms & Conditions</span>
@@ -3461,14 +3461,15 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
             {/* Pause and resume: each proposal has its own code */}
             <span
-              className="hidden xl:inline-flex items-center px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-mono border border-slate-200"
+              className="hidden xl:inline-flex items-center px-2 py-1 rounded-full bg-slate-100 text-slate-600 text-[11px] border border-slate-200"
+              style={{ fontFamily: 'var(--font-mono-labels)' }}
               title="This proposal's unique code"
             >
               {draftId || '…'}
             </span>
             <button
               onClick={pauseProposal}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
               title="Save this proposal and stop the live session"
             >
               <span>Pause</span>
@@ -3479,7 +3480,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 setResumeError('');
                 setShowResumePanel(true);
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
               title="Continue a paused proposal"
             >
               <span>Resume</span>
@@ -3488,7 +3489,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             {/* Application Guardian Audit Certificate */}
             <button
               onClick={handleDownloadAuditCertificate}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
               title="Download verified compliance and disclosure audit certificate"
             >
               <span>Audit Certificate</span>
