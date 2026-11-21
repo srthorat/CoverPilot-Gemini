@@ -3346,7 +3346,15 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               {([['insurance', 'Insurance'], ['lending', 'Lending']] as const).map(([i, label]) => (
                 <button
                   key={i}
-                  onClick={() => setIndustry(i)}
+                  onClick={() => {
+                    setIndustry(i);
+                    // The loan-amount tier (baseSumAssured) is reused from the insurance cover tiers
+                    // (see loanApplicationFacts()) and otherwise keeps whatever the insurance flow left
+                    // it at. Its '1.5cr' default (₹7,50,000) would mismatch the lending sample
+                    // documents' fixed ₹5,00,000 loan amount on every fresh session, so pin it to the
+                    // matching tier on each toggle, before any application work has started.
+                    setBaseSumAssured(i === 'lending' ? '1cr' : '1.5cr');
+                  }}
                   className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all ${
                     industry === i ? 'bg-white text-[#0f172a]' : 'text-white/70 hover:text-white'
                   }`}

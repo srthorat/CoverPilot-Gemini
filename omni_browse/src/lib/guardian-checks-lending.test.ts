@@ -35,6 +35,15 @@ test('an undeclared collateral requirement is flagged when the application said 
   assert.ok(f.some((x) => x.kind === 'inconsistent' && /collateral/i.test(x.text)));
 });
 
+test('a model describing "no collateral" in its own words is not a false mismatch', () => {
+  // The model extracts collateralDescribed in natural language, not a fixed literal, so phrasings
+  // like this (seen from a real model on the unsecured sample loan) must not trip the check.
+  for (const phrasing of ['None — unsecured personal loan', 'No collateral required', 'Unsecured, no security needed', 'Not applicable (unsecured loan)']) {
+    const f = runLoanChecks({ ...good, collateralDescribed: phrasing }, application);
+    assert.equal(f.filter((x) => x.kind === 'inconsistent' && /collateral/i.test(x.text)).length, 0, `should not flag: "${phrasing}"`);
+  }
+});
+
 test('facts the document does not state become missing, never guessed', () => {
   const f = runLoanChecks({ ...good, interestRatePercent: null, loanAmountRupees: null }, application);
   assert.equal(f.filter((x) => x.kind === 'missing').length, 2);

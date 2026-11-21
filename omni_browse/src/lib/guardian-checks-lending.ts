@@ -7,6 +7,12 @@ import type { GuardianFinding, LoanApplicationFacts, LoanDocumentFacts } from '.
 
 const money = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
+// The model describes collateral in its own words, not a fixed literal, so "none" on the document side
+// has to be recognised from natural phrasing ("None — unsecured personal loan", "No collateral required",
+// "Unsecured, no security needed", "Not applicable") rather than matched against the exact string "none".
+const NO_COLLATERAL = /^(none|no collateral|unsecured|not applicable|n\/a)\b/i;
+const describesNoCollateral = (s: string): boolean => NO_COLLATERAL.test(s.trim());
+
 export function runLoanChecks(doc: LoanDocumentFacts, p: LoanApplicationFacts, opts: { compareApplication?: boolean } = {}): GuardianFinding[] {
   const compare = opts.compareApplication !== false;
   const out: GuardianFinding[] = [];
@@ -33,7 +39,7 @@ export function runLoanChecks(doc: LoanDocumentFacts, p: LoanApplicationFacts, o
     if (doc.prepaymentPenaltyPercent !== null)
       add('inconsistent', `Possible omission: the document charges a ${doc.prepaymentPenaltyPercent}% prepayment penalty, which was not disclosed during the application. Ask the lender to confirm.`, doc.pageOf.prepaymentPenalty, 2);
 
-    if (p.collateralDeclared === 'none' && doc.collateralDescribed && doc.collateralDescribed !== 'none')
+    if (p.collateralDeclared === 'none' && doc.collateralDescribed && !describesNoCollateral(doc.collateralDescribed))
       add('inconsistent', `Possible mismatch: you declared no collateral, but the document describes collateral (${doc.collateralDescribed}). Ask the lender which applies.`, doc.pageOf.collateral, 2);
   }
 
