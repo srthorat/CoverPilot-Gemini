@@ -438,6 +438,10 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const isSpeakingRef = useRef<boolean>(false);
   const isListeningRef = useRef<boolean>(false);
   const isCoBrowsingConnectedRef = useRef<boolean>(false);
+  // Bumped on every connect/disconnect/abort so a cursor action queued in one session can
+  // detect, at each await point, that the session it was queued for is no longer live and
+  // bail out instead of animating a cursor or applying state after the session has ended.
+  const cobrowseEpochRef = useRef<number>(0);
   const lastActivityRef = useRef<number>(0); // set in effects and handlers, never read the clock during prerender
   const [idlePaused, setIdlePaused] = useState(false);
   const chatRef = useRef<Array<{ sender: 'user' | 'agent'; text: string }>>([]);
@@ -800,6 +804,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   // The microphone or the agent did not start: take back the "connected" state set optimistically above, so the page
   // does not claim a live session it does not have. The customer can click Accept again.
   const abortConnect = (message: string) => {
+    cobrowseEpochRef.current += 1;
     setIsCoBrowsingConnected(false);
     isCoBrowsingConnectedRef.current = false;
     setIsScreenSharing(false);
@@ -817,6 +822,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
   // Establish the live WebRTC session with the voice agent
   const connectCoBrowsingSession = async () => {
+    cobrowseEpochRef.current += 1;
     const resuming = idlePaused;
     setIdlePaused(false);
     lastActivityRef.current = Date.now();
@@ -898,6 +904,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
   // Disconnect the WebRTC session
   const disconnectCoBrowsingSession = (reason?: 'idle') => {
+    cobrowseEpochRef.current += 1;
     track('voice_session_ended', { step: activeStep, lang: selectedLanguage, meta: { reason: reason || 'manual' } });
     setIsCoBrowsingConnected(false);
     setIsScreenSharing(false);
@@ -2783,18 +2790,29 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const agentActionQueueRef = useRef<Promise<void>>(Promise.resolve());
   const glideAgentCursorToElement = (elementId: string, actionLabel: string, onArrival?: () => void, aimId?: string) => {
     if (typeof window === 'undefined') return;
+    const epoch = cobrowseEpochRef.current;
     agentActionQueueRef.current = agentActionQueueRef.current
-      .then(() => performAgentClick(elementId, actionLabel, onArrival, aimId))
+      .then(() => performAgentClick(elementId, actionLabel, epoch, onArrival, aimId))
       .catch((e) => console.warn('agent click failed', elementId, e));
   };
 
-  const performAgentClick = async (elementId: string, actionLabel: string, onArrival?: () => void, aimId?: string) => {
+  const performAgentClick = async (elementId: string, actionLabel: string, epoch: number, onArrival?: () => void, aimId?: string) => {
+    // The session this action was queued for may have ended (or a new one started) while it
+    // was waiting in line; re-check at every await point below, not just here.
+    if (epoch !== cobrowseEpochRef.current) return;
     const step = stepForElement(elementId);
     if (step && latestRef.current.activeStep !== step) {
-      goToStep(step);
+      const reached = goToStep(step);
+      if (!reached) {
+        // Step gate blocked the switch (required fields missing before it); don't apply the
+        // action against whatever step we actually ended up on instead.
+        console.warn(`Agent target ${elementId} needs step ${step}, which is gated; skipping`);
+        return;
+      }
       await sleep(350); // let the new step render
     }
     const el = await waitForElement(elementId);
+    if (epoch !== cobrowseEpochRef.current) return;
     if (!el) {
       console.warn(`Agent target ${elementId} not found; applying without cursor`);
       onArrival?.();
@@ -2818,9 +2836,16 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     }
     const targetX = isControl ? rect.left + Math.min(rect.width / 2, 120) : rect.left + Math.min(rect.width / 2, 160);
     const targetY = isControl ? rect.top + rect.height / 2 : rect.top + Math.min(rect.height / 2, 40);
+    // The rect-stability wait above can take up to 1.6s; re-check once more before showing
+    // anything, so a session that ended mid-wait doesn't resurrect the cursor afterwards.
+    if (epoch !== cobrowseEpochRef.current) return;
     setSpotlightedElementId(elementId);
     setAgentCursor({ visible: true, x: targetX, y: targetY, clicking: false, label: 'OmniCB Agent (Screen Control Active)', actionDesc: actionLabel });
-    await sleep(700); // cursor glide transition
+    await sleep(750); // matches .agent-cursor's own CSS transition duration (globals.css); keep these in sync
+    if (epoch !== cobrowseEpochRef.current) {
+      setAgentCursor((prev) => ({ ...prev, visible: false }));
+      return;
+    }
     const clickId = Date.now();
     setClickIndicators((prev) => [...prev, { id: clickId, x: targetX, y: targetY }]);
     setAgentCursor((prev) => ({ ...prev, clicking: true }));
@@ -2828,6 +2853,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     await sleep(300);
     setAgentCursor((prev) => ({ ...prev, clicking: false }));
     setClickIndicators((prev) => prev.filter((c) => c.id !== clickId));
+    if (epoch !== cobrowseEpochRef.current) return; // don't apply the action's own state change after the session ended
     onArrival?.();
     await sleep(400); // brief pause before the next queued click
   };
@@ -6270,33 +6296,35 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         </div>
       </main>
 
-      {/* 5. Pure Co-Browsing: Agent Remote Virtual Cursor */}
-      {agentCursor.visible && (
-        <div
-          className="agent-cursor"
-          style={{ left: `${agentCursor.x}px`, top: `${agentCursor.y}px` }}
-        >
-          <div className="relative">
-            {/* Sleek SVG Cursor Pointer */}
-            <svg
-              className={`w-7 h-7 text-[#582be8] filter drop- shadow-sm transition-transform duration-150 ${
-                agentCursor.clicking ? 'scale-75' : 'scale-100'
-              }`}
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path d="M4 0l16 12.279-6.951 1.17 4.325 8.817-3.596 1.734-4.35-8.879-5.428 5.428v-20.549z" />
-            </svg>
-            {/* Agent Avatar Badge & Action Tooltip */}
-            <div className="absolute left-6 top-3 bg-[#1e104f] text-white text-[11px] font-sans px-2.5 py-1.5 rounded-lg shadow-sm border border-purple-400 whitespace-nowrap flex flex-col gap-0.5">
-              <span className="font-bold flex items-center gap-1.5 text-purple-300">
-                <span className="size-2 rounded-full bg-emerald-400 animate-ping" />
-                <span>{agentCursor.label}</span></span>
-              <span className="text-[11px] text-white font-medium">{agentCursor.actionDesc}</span>
-            </div>
+      {/* 5. Pure Co-Browsing: Agent Remote Virtual Cursor.
+          Always mounted (opacity-toggled, not conditionally rendered) so top/left changes always
+          have a previous value to transition from - a freshly-mounted element can't animate its
+          first move, which used to make the very first glide of each session pop in instead. */}
+      <div
+        className="agent-cursor"
+        aria-hidden="true"
+        style={{ left: `${agentCursor.x}px`, top: `${agentCursor.y}px`, opacity: agentCursor.visible ? 1 : 0 }}
+      >
+        <div className="relative">
+          {/* Sleek SVG Cursor Pointer */}
+          <svg
+            className={`w-7 h-7 text-[#582be8] filter drop- shadow-sm transition-transform duration-150 ${
+              agentCursor.clicking ? 'scale-75' : 'scale-100'
+            }`}
+            viewBox="0 0 24 24"
+            fill="currentColor"
+          >
+            <path d="M4 0l16 12.279-6.951 1.17 4.325 8.817-3.596 1.734-4.35-8.879-5.428 5.428v-20.549z" />
+          </svg>
+          {/* Agent Avatar Badge & Action Tooltip */}
+          <div className="absolute left-6 top-3 bg-[#1e104f] text-white text-[11px] font-sans px-2.5 py-1.5 rounded-lg shadow-sm border border-purple-400 whitespace-nowrap flex flex-col gap-0.5">
+            <span className="font-bold flex items-center gap-1.5 text-purple-300">
+              <span className="size-2 rounded-full bg-emerald-400 animate-ping" />
+              <span>{agentCursor.label}</span></span>
+            <span className="text-[11px] text-white font-medium">{agentCursor.actionDesc}</span>
           </div>
         </div>
-      )}
+      </div>
 
       {/* Click Ripple Indicators */}
       {clickIndicators.map((ind) => (

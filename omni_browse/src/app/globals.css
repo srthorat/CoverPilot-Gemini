@@ -117,8 +117,11 @@ body {
   position: fixed;
   pointer-events: none;
   z-index: 9999;
-  transition: top 0.75s cubic-bezier(0.22, 1, 0.36, 1), left 0.75s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: top, left, transform;
+  /* Stays mounted across sessions (opacity-toggled, never unmounted) so top/left always have a
+     real previous value to transition from - a freshly-mounted element can't animate its first move. */
+  transition: top 0.75s cubic-bezier(0.22, 1, 0.36, 1), left 0.75s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.25s ease;
+  will-change: top, left, opacity, transform;
 }
 
 /* PII Blinded Screen Share Pattern (Zero Data Leak) */
