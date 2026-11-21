@@ -110,6 +110,18 @@ export function GuardianView(p: Props) {
   const questions = Array.from(new Set(res?.sections.flatMap((s) => s.suggestedQuestions) ?? []));
   const unasked = questions.filter((q) => !p.askedQuestions.includes(q));
 
+  // Which toolbar pill reflects the document currently loaded, purely for the active-pill highlight below.
+  const docLoaded = p.doc && p.doc.status !== 'reading' && p.doc.status !== 'error';
+  const docKind: 'own' | 'draft' | 'issues' | 'sample' | null = !docLoaded
+    ? null
+    : p.doc!.name.startsWith('proposed-policy-draft-')
+      ? 'draft'
+      : p.doc!.name === 'sample-policy-with-issues.pdf'
+        ? 'issues'
+        : p.doc!.name === 'sample-policy.pdf'
+          ? 'sample'
+          : 'own';
+
   return (
     <div className="nx-card p-4 flex flex-col gap-3" id="guardian-view">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
@@ -130,10 +142,34 @@ export function GuardianView(p: Props) {
       {/* 1. The document */}
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
         <span className="font-semibold text-slate-700">Document to review:</span>
-        {p.allowOwnFile && <button onClick={() => fileInput.current?.click()} className="px-3 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 font-semibold">Choose a PDF</button>}
-        <button disabled={!p.canUseDraft} onClick={() => p.onSample('draft')} title={p.canUseDraft ? 'The proposed policy generated from your application' : 'Complete the application first'} className="px-3 py-1 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-300 font-semibold">My proposed policy (draft)</button>
-        <button onClick={() => p.onSample('issues')} className="px-3 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 font-semibold">Sample proposed policy (with issues)</button>
-        <button onClick={() => p.onSample('sample')} className="px-3 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 font-semibold">Sample policy</button>
+        {p.allowOwnFile && (
+          <button
+            onClick={() => fileInput.current?.click()}
+            className={`px-3 py-1 rounded-full font-semibold ${docKind === 'own' ? 'bg-[#0f172a] text-white' : 'bg-white hover:bg-slate-100 border border-slate-300'}`}
+          >
+            Choose a PDF
+          </button>
+        )}
+        <button
+          disabled={!p.canUseDraft}
+          onClick={() => p.onSample('draft')}
+          title={p.canUseDraft ? 'The proposed policy generated from your application' : 'Complete the application first'}
+          className={`px-3 py-1 rounded-full disabled:opacity-50 font-semibold ${docKind === 'draft' ? 'bg-[#0f172a] text-white' : 'bg-white hover:bg-slate-100 border border-slate-300'}`}
+        >
+          My proposed policy (draft)
+        </button>
+        <button
+          onClick={() => p.onSample('issues')}
+          className={`px-3 py-1 rounded-full font-semibold ${docKind === 'issues' ? 'bg-[#0f172a] text-white' : 'bg-white hover:bg-slate-100 border border-slate-300'}`}
+        >
+          Sample proposed policy (with issues)
+        </button>
+        <button
+          onClick={() => p.onSample('sample')}
+          className={`px-3 py-1 rounded-full font-semibold ${docKind === 'sample' ? 'bg-[#0f172a] text-white' : 'bg-white hover:bg-slate-100 border border-slate-300'}`}
+        >
+          Sample policy
+        </button>
         <input ref={fileInput} type="file" accept="application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) p.onFile(f); }} />
         {p.doc && p.doc.status !== 'reading' && p.doc.status !== 'error' && (
           <span className="text-slate-500">
@@ -175,12 +211,12 @@ export function GuardianView(p: Props) {
               <button
                 onClick={p.onRun}
                 disabled={p.review.status === 'running'}
-                className="px-4 py-1.5 rounded-lg bg-[#582be8] hover:bg-[#481dd4] disabled:opacity-60 text-white text-xs font-bold"
+                className="px-4 py-1.5 rounded-full bg-[#DA291C] hover:bg-[#B91C1C] disabled:opacity-60 text-white text-xs font-bold"
               >
                 {p.review.status === 'running' ? 'Reviewing…' : p.review.response ? 'Review again' : 'Run Integrity Guardian'}
               </button>
               {res && (
-                <button onClick={p.onVoiceReview} className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold" title="The agent walks through each section by voice">
+                <button onClick={p.onVoiceReview} className="px-3 py-1.5 rounded-full bg-white border border-slate-300 text-xs font-semibold" title="The agent walks through each section by voice">
                   Walk me through it by voice
                 </button>
               )}
@@ -202,9 +238,9 @@ export function GuardianView(p: Props) {
 
             {res && (
               <div tabIndex={0} role="region" aria-label="Review findings" className="overflow-y-auto max-h-[52vh] flex flex-col gap-2 pr-1">
-                <div className="rounded-xl bg-purple-50 border border-purple-200 p-2.5 text-xs text-purple-950">
+                <div className="rounded-xl bg-[#0f172a] p-2.5 text-xs text-white">
                   <strong>Overall:</strong> {res.overall}
-                  <div className="mt-1 text-[11px] text-purple-800">
+                  <div className="mt-1 text-[11px] text-slate-300">
                     Document type: {res.documentKind}. {issues.length} possible issue{issues.length === 1 ? '' : 's'} found by comparing the document with your application and with fixed rules.
                   </div>
                 </div>
@@ -222,7 +258,7 @@ export function GuardianView(p: Props) {
                       <li key={i} className="text-xs flex flex-wrap items-start gap-1.5">
                         <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${KIND[f.kind].cls}`}>{KIND[f.kind].label}</span>
                         <span className="flex-1 min-w-[12rem] text-slate-700">{f.text}</span>
-                        {f.page && <button onClick={() => goToPage(f.page)} className="underline text-[#582be8]">page {f.page}</button>}
+                        {f.page && <button onClick={() => goToPage(f.page)} className="underline text-[#DA291C]">page {f.page}</button>}
                         {f.fixStep && f.kind !== 'ok' && (
                           <button onClick={() => p.onFix(f.fixStep!)} className="px-2 py-0.5 rounded-lg bg-white border border-slate-300 font-semibold">
                             Fix in the application
@@ -236,7 +272,7 @@ export function GuardianView(p: Props) {
 
                 {/* Sections */}
                 {res.sections.map((s, i) => (
-                  <div key={s.id} className={`rounded-xl border p-2.5 ${i === p.currentSection ? 'border-[#582be8] bg-white' : 'border-slate-200 bg-white'}`}>
+                  <div key={s.id} className={`rounded-xl border p-2.5 ${i === p.currentSection ? 'border-[#0f172a] bg-white' : 'border-slate-200 bg-white'}`}>
                     <button onClick={() => p.onSection(i)} className="w-full text-left flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-slate-900">
                         {i + 1}. {s.title} {p.reviewedSections.includes(i) && <span className="text-emerald-600 font-normal">· reviewed</span>}
@@ -252,7 +288,7 @@ export function GuardianView(p: Props) {
                           <p key={k} className="flex flex-wrap gap-1.5 items-start">
                             <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${KIND[f.kind].cls}`}>{KIND[f.kind].label}</span>
                             <span className="flex-1 min-w-[12rem]">{f.text}</span>
-                            {f.page && <button onClick={() => goToPage(f.page)} className="underline text-[#582be8]">page {f.page}</button>}
+                            {f.page && <button onClick={() => goToPage(f.page)} className="underline text-[#DA291C]">page {f.page}</button>}
                           </p>
                         ))}
                         {s.suggestedQuestions.length > 0 && (
@@ -261,7 +297,7 @@ export function GuardianView(p: Props) {
                             <ul className="list-disc pl-4">
                               {s.suggestedQuestions.map((q) => (
                                 <li key={q}>
-                                  {q} <button onClick={() => p.onAsk(q)} className="ml-1 underline text-[#582be8]">ask Guardian</button>
+                                  {q} <button onClick={() => p.onAsk(q)} className="ml-1 underline text-[#DA291C]">ask Guardian</button>
                                 </li>
                               ))}
                             </ul>
