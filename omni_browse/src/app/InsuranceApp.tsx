@@ -490,6 +490,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const [mode, setMode] = useState<'cobrowse' | 'guardian'>('cobrowse');
   // On opening the page the customer chooses: a new policy (co-browse) or a review of a policy they already have.
   const [entry, setEntry] = useState<'choose' | 'done'>('choose');
+  // Which domain the home screen's copy addresses: insurance (the original demo) or lending (banking use case).
+  const [industry, setIndustry] = useState<'insurance' | 'lending'>('insurance');
   // Two distinct agents on the server: the one that fills the application and the one that reviews a policy.
   const [agentRole, setAgentRole] = useState<'cobrowse' | 'guardian'>('cobrowse');
   const [agentName, setAgentName] = useState('OmniCB co-browsing agent');
@@ -3322,6 +3324,19 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <span className="size-1.5 rounded-full bg-[#DA291C]" />
               <span>CoverPilot by Velox AI</span>
             </div>
+            <div className="flex items-center gap-0.5 bg-[#0f172a] p-0.5 rounded-full" data-testid="industry-switcher">
+              {([['insurance', 'Insurance'], ['lending', 'Lending']] as const).map(([i, label]) => (
+                <button
+                  key={i}
+                  onClick={() => setIndustry(i)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all ${
+                    industry === i ? 'bg-white text-[#0f172a]' : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div className="text-center">
               <h1 className="text-xl font-bold text-[#111827]">What would you like to do?</h1>
               <p className="text-sm text-slate-500">One voice assistant, two ways to help. Demo product, not a real insurer.</p>
@@ -3367,7 +3382,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-slate-200 hover:border-[#DA291C] bg-white p-5 shadow-sm transition-colors"
               >
                 <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Co-browsing agent</div>
-                <div className="text-base font-bold text-[#0f172a]">Start a new policy</div>
+                <div className="text-base font-bold text-[#0f172a]">{industry === 'lending' ? 'Apply for a loan' : 'Start a new policy'}</div>
                 <p className="mt-1 text-sm text-slate-600">
                   The voice assistant explains each question and fills your application with you, step by step. You only click where a declaration, signature or payment is yours to make.
                 </p>
@@ -3391,11 +3406,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-transparent bg-[#0f172a] hover:bg-[#1e293b] p-5 shadow-sm transition-colors"
               >
                 <div className="text-[11px] font-bold uppercase tracking-wide text-white">Independent reviewer · Integrity Guardian</div>
-                <div className="text-base font-bold text-white">Review a policy</div>
+                <div className="text-base font-bold text-white">{industry === 'lending' ? 'Review my loan agreement' : 'Review a policy'}</div>
                 <p className="mt-1 text-sm text-slate-300">
-                  Review a proposed policy (this demo uses sample documents). Integrity Guardian explains it section by section, checks it against your application and the rules, and answers every question with page references.
+                  Review a proposed {industry === 'lending' ? 'loan agreement' : 'policy'} (this demo uses sample documents). Integrity Guardian explains it section by section, checks it against your application and the rules, and answers every question with page references.
                 </p>
-                <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">Review my policy →</span>
+                <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">{industry === 'lending' ? 'Review my loan agreement →' : 'Review my policy →'}</span>
               </button>
             </div>
             <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-4 text-center text-xs text-slate-500">
