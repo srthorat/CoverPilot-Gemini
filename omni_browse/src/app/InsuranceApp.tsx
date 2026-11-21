@@ -8,9 +8,10 @@ import { decryptDraft, encryptDraft, generateResumeKey, normalizeResumeKey, stor
 import { extractPolicyPages, type PolicyPage } from '@/lib/pdf-text';
 import { GuardianView, type GuardianReviewState } from '@/components/GuardianView';
 import { runChecks, countIssues } from '@/lib/guardian-checks';
+import { runLoanChecks, countLoanIssues } from '@/lib/guardian-checks-lending';
 import { buildDraftSummaryPdf, type DraftSummary } from '@/lib/draft-pdf';
 import { parseNomineeDob } from '@/lib/nominee-dob';
-import type { DocumentFacts, GuardianResponse, ProposalFacts } from '@/lib/guardian-types';
+import type { DocumentFacts, GuardianResponse, LoanApplicationFacts, LoanDocumentFacts, ProposalFacts } from '@/lib/guardian-types';
 import type { ModelUsage } from '@/components/PresenterPanel';
 import { currentId, deleteDraft, loadDraft, newDraftId, normalizeCode, readIndex, saveDraft, setCurrent, type DraftMeta } from '@/lib/proposal-draft';
 import { openIds, sealIds, type IdNumbers } from '@/lib/id-seal';
@@ -1843,6 +1844,18 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     smoker: profile.isSmoker,
   });
 
+  // Loan-facts counterpart to proposalFacts(), reusing the same tier-selection state rather than a
+  // separate loan-terms form: baseSumAssured's three tiers become loan-amount tiers (a simple demo
+  // mapping, not a claim about real underwriting), and tenure/rate/fee/collateral are fixed demo
+  // values, same spirit as the insurance premium already being a mock figure, not actuarial math.
+  const loanApplicationFacts = (): LoanApplicationFacts => ({
+    loanAmount: { '1cr': 500_000, '1.5cr': 750_000, '2cr': 1_000_000 }[baseSumAssured],
+    tenureMonths: 36,
+    interestRatePercent: 10.5,
+    processingFeePercent: 1.0,
+    collateralDeclared: 'none',
+  });
+
   const draftSummary = (): DraftSummary => ({
     draftNumber: draftId || 'NXP-DRAFT',
     date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
@@ -1901,10 +1914,15 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       let blob: Blob;
       let name: string;
       if (which === 'draft') {
+        // Draft-PDF export stays insurance-only: the loan flow has no draft-summary document
+        // to build, so this branch is unreachable for lending as long as the document picker
+        // only offers 'sample'/'issues' there.
         blob = await buildDraftSummaryPdf(draftSummary());
         name = `proposed-policy-draft-${draftId}.pdf`;
       } else {
-        const file = which === 'issues' ? 'sample-policy-with-issues.pdf' : 'sample-policy.pdf';
+        const file = industry === 'lending'
+          ? (which === 'issues' ? 'sample-loan-agreement-with-issues.pdf' : 'sample-loan-agreement.pdf')
+          : (which === 'issues' ? 'sample-policy-with-issues.pdf' : 'sample-policy.pdf');
         blob = await (await fetch(`/samples/${file}`)).blob();
         name = file;
       }
@@ -1937,11 +1955,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     }, CLIENT_REVIEW_TIMEOUT_MS);
     setGuardianReview((r) => ({ ...r, status: 'running', error: undefined, startedAt: Date.now() }));
     try {
-      const facts = proposalFacts();
+      const facts = industry === 'lending' ? loanApplicationFacts() : proposalFacts();
       // The review model has a limited call budget: the same document with the same application numbers
       // reuses the earlier review, and only a changed application (after a fix) or document asks again.
       const cacheKey = (() => {
-        const text = JSON.stringify([policyDoc.pages.map((p) => p.text), facts]);
+        const text = JSON.stringify([policyDoc.pages.map((p) => p.text), industry, facts]);
         let h = 5381;
         for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0;
         return `nexasure.review.${h}.${text.length}`;
@@ -1958,7 +1976,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         : await fetch('/api/guardian', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pages: policyDoc.pages, proposal: facts }),
+            body: JSON.stringify({ pages: policyDoc.pages, industry, proposal: facts }),
             signal: abort.signal,
           });
       const data = await res.json().catch(() => ({}));
@@ -1972,14 +1990,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           /* storage full or blocked: the review still works, it just is not remembered */
         }
       }
-      // This call site is insurance-only for now: the POST above never sends `industry`, so the API
-      // always defaults to 'insurance' and `review.facts` is really a DocumentFacts at runtime. The
-      // industry-aware branch (runChecks vs runLoanChecks) is Task 5's job once the switcher exists.
-      const checks = runChecks(response.review.facts as DocumentFacts, facts, { compareApplication: draftHasContent });
+      const checks = industry === 'lending'
+        ? runLoanChecks(response.review.facts as LoanDocumentFacts, facts as LoanApplicationFacts, { compareApplication: draftHasContent })
+        : runChecks(response.review.facts as DocumentFacts, facts as ProposalFacts, { compareApplication: draftHasContent });
       if (!cached) recordModel(response.model, 'document review', response.ms, response.usage); // a reused review made no model call
       setGuardianSection(0);
       setReviewedSections([]);
-      setGuardianReview((r) => ({ status: 'done', response, checks, history: [...r.history, { at: Date.now(), issues: countIssues(checks), model: response.model }] }));
+      const issueCount = industry === 'lending' ? countLoanIssues(checks) : countIssues(checks);
+      setGuardianReview((r) => ({ status: 'done', response, checks, history: [...r.history, { at: Date.now(), issues: issueCount, model: response.model }] }));
     } catch (e: any) {
       if (runId !== guardianRunRef.current) return;
       const message = reviewFailureMessage({ status: e?.status, error: e?.serverError ?? (e?.status ? undefined : e?.message), timedOut });
@@ -3340,7 +3358,9 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             <div className="text-center">
               <h1 className="text-xl font-bold text-[#111827]">What would you like to do?</h1>
               <p className="text-sm text-slate-500">One voice assistant, two ways to help. Demo product, not a real {industry === 'lending' ? 'lender' : 'insurer'}.</p>
-              <p className="mt-1 text-xs font-semibold text-slate-500" data-testid="hackathon-tag">{wording('buildTag')}</p>
+              <p className="mt-1 text-xs font-semibold text-slate-500" data-testid="hackathon-tag">
+                {industry === 'lending' ? wording('buildTag').replace('fictional insurer', 'fictional lender') : wording('buildTag')}
+              </p>
             </div>
             {pendingResume && (
               <div className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 flex flex-wrap items-center gap-2">
@@ -3398,7 +3418,9 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     {
                       sender: 'agent',
                       role: 'guardian',
-                      text: 'Integrity Guardian: independent review of your proposed policy. I read the document, check it against your application and the rules, and answer every question with a page reference. I never change your application. Load a policy and press Run Integrity Guardian, or connect the live voice session to ask me directly.',
+                      text: industry === 'lending'
+                        ? 'Integrity Guardian: independent review of your proposed loan agreement. I read the document, check it against your application and the rules, and answer every question with a page reference. I never change your application. Load a loan agreement and press Run Integrity Guardian, or connect the live voice session to ask me directly.'
+                        : 'Integrity Guardian: independent review of your proposed policy. I read the document, check it against your application and the rules, and answer every question with a page reference. I never change your application. Load a policy and press Run Integrity Guardian, or connect the live voice session to ask me directly.',
                       time: 'Just now',
                     },
                   ]);
@@ -3836,7 +3858,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 activeStep > 2 ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : activeStep === 2 ? 'bg-[#DA291C] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
               }`}>
                 {activeStep > 2 ? '✓' : '2'}</span>
-              <span>2. Cover & Riders</span>
+              <span>2. {industry === 'lending' ? 'Loan Amount & Tenure' : 'Cover & Riders'}</span>
             </button>
 
             <span className="text-slate-600">→</span>
@@ -3987,6 +4009,9 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           )}
 
           {mode === 'guardian' && (
+            // The draft-PDF option (canUseDraft below) stays insurance-only, since loadGuardianDoc's
+            // 'draft' branch is not wired for a loan draft summary; it is disabled outright under
+            // lending rather than relying on the document-picker's own labels to keep it out of reach.
             <GuardianView
               doc={policyDoc}
               review={guardianReview}
@@ -3995,7 +4020,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               askedQuestions={askedQuestions}
               comparing={draftHasContent}
               allowOwnFile={ALLOW_OWN_FILES}
-              canUseDraft={maxReachableStep >= 5 || stepIssues[1].length === 0}
+              canUseDraft={industry !== 'lending' && (maxReachableStep >= 5 || stepIssues[1].length === 0)}
               onFile={(f) => { resetGuardian(); loadPolicyFile(f); }}
               onSample={loadGuardianDoc}
               onClear={() => { setPolicyDoc(null); agentRef.current?.clearPolicyDoc(); resetGuardian(); }}
@@ -4562,7 +4587,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   }}
                   className="px-5 py-2 rounded-full bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
                 >
-                  <span>Continue to Step 2: Cover & Riders</span>
+                  <span>Continue to Step 2: {industry === 'lending' ? 'Loan Amount & Tenure' : 'Cover & Riders'}</span>
                   <span>→</span>
                 </button>
               </div>
@@ -5746,7 +5771,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           {/* Premium Breakdown Card */}
           <div className="nx-card p-3 shrink-0">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Premium Summary</h3>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">{industry === 'lending' ? 'EMI Summary' : 'Premium Summary'}</h3>
               <button
                 type="button"
                 onClick={() => setShowPremiumDetail((v) => !v)}
