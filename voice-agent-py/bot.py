@@ -241,10 +241,10 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
 
     async def on_turn_complete(spoken: str):
         async def on_saved(added, facts, summary):
-            session.memory_text = MemoryStore.render(MEMORY.load(session.customer_id)) if session.customer_id else ""
+            session.memory_text = MemoryStore.render(MEMORY.load(_memory_key(session.customer_id, session.industry))) if session.customer_id else ""
             await actions.push_frame(RTVIServerMessageFrame(data={"type": "memory_updated", "added": added, "facts": facts, "summary": summary}))
 
-        memory_writer.schedule(session.customer_id, session.last_user_text, spoken, on_saved)
+        memory_writer.schedule(_memory_key(session.customer_id, session.industry) if session.customer_id else None, session.last_user_text, spoken, on_saved)
 
     case_tasks: set[asyncio.Task] = set()
 
@@ -339,10 +339,10 @@ def build_processors(settings: Settings, session: SessionState, *, sample_rate_i
 
     async def on_turn_complete(spoken: str):
         async def on_saved(added, facts, summary):
-            session.memory_text = MemoryStore.render(MEMORY.load(session.customer_id)) if session.customer_id else ""
+            session.memory_text = MemoryStore.render(MEMORY.load(_memory_key(session.customer_id, session.industry))) if session.customer_id else ""
             await actions.push_frame(RTVIServerMessageFrame(data={"type": "memory_updated", "added": added, "facts": facts, "summary": summary}))
 
-        memory_writer.schedule(session.customer_id, session.last_user_text, spoken, on_saved)
+        memory_writer.schedule(_memory_key(session.customer_id, session.industry) if session.customer_id else None, session.last_user_text, spoken, on_saved)
 
     case_tasks: set[asyncio.Task] = set()
 
@@ -397,6 +397,13 @@ def load_policy_document(session: SessionState, raw: str) -> dict:
     return {"ok": True, "name": name, "pages": len(pages), "passages": len(chunks)}
 
 
+def _memory_key(customer_id: str, industry: str) -> str:
+    """Scope stored memory by industry as well as customer id: Lendara and NexaSure are independent
+    demo products sharing one browser-persisted customer id, and must never recall each other's
+    "returning customer" facts (e.g. a language preference set in one industry leaking into the other)."""
+    return f"{industry}:{customer_id}"
+
+
 def load_customer_memory(session: SessionState, customer_id: str | None) -> dict:
     """Load a returning customer's memory. The id is the only proof of ownership, so it must be an
     unguessable secret (a UUID or 32 or more hex characters); anything else loads nothing and is refused."""
@@ -406,7 +413,7 @@ def load_customer_memory(session: SessionState, customer_id: str | None) -> dict
         session.memory_text = ""
         return {"facts": [], "summary": "", "rejected": True}
     session.customer_id = customer_id or None
-    memory = MEMORY.load(customer_id) if customer_id else {"facts": [], "summary": ""}
+    memory = MEMORY.load(_memory_key(customer_id, session.industry)) if customer_id else {"facts": [], "summary": ""}
     session.memory_text = MemoryStore.render(memory)
     return memory
 
@@ -700,10 +707,11 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
             elif kind == "forget_me":
                 # Only the session's own validated id can be forgotten; in-flight extraction is cancelled first.
                 if session.customer_id:
+                    key = _memory_key(session.customer_id, session.industry)
                     if session.memory_writer is not None:
-                        session.memory_writer.forget(session.customer_id)
+                        session.memory_writer.forget(key)
                     else:
-                        MEMORY.forget(session.customer_id)
+                        MEMORY.forget(key)
                     session.memory_text = ""
                 await rtvi_proc.send_server_message({"type": "memory", "facts": [], "summary": ""})
             elif kind == "set_language":
