@@ -57,10 +57,30 @@ export interface DocumentFacts {
   pageOf: Partial<Record<'sumAssured' | 'premium' | 'term' | 'grace' | 'freeLook' | 'suicide' | 'revival' | 'contestability' | 'nominee', number>>;
 }
 
+/** What the customer declared in a loan application. */
+export interface LoanApplicationFacts {
+  loanAmount: number; // rupees
+  tenureMonths: number;
+  interestRatePercent: number; // annual, e.g. 10.5
+  processingFeePercent: number; // of loan amount, e.g. 1.0
+  collateralDeclared: string | null; // e.g. "none" for an unsecured loan, or a description
+}
+
+/** Facts the model read out of a loan agreement document; null means the document does not say. */
+export interface LoanDocumentFacts {
+  loanAmountRupees: number | null;
+  tenureMonths: number | null;
+  interestRatePercent: number | null;
+  processingFeePercent: number | null;
+  prepaymentPenaltyPercent: number | null; // null if the document states none
+  collateralDescribed: string | null;
+  pageOf: Partial<Record<'loanAmount' | 'tenure' | 'interestRate' | 'processingFee' | 'prepaymentPenalty' | 'collateral', number>>;
+}
+
 export interface GuardianReview {
-  documentKind: 'proposed policy' | 'policy illustration' | 'policy summary' | 'other';
+  documentKind: 'proposed policy' | 'policy illustration' | 'policy summary' | 'loan agreement' | 'loan sanction letter' | 'loan summary' | 'other';
   sections: GuardianSection[];
-  facts: DocumentFacts;
+  facts: DocumentFacts | LoanDocumentFacts;
   overall: string; // two or three sentences, plain language
 }
 

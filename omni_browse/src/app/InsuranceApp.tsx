@@ -8,9 +8,10 @@ import { decryptDraft, encryptDraft, generateResumeKey, normalizeResumeKey, stor
 import { extractPolicyPages, type PolicyPage } from '@/lib/pdf-text';
 import { GuardianView, type GuardianReviewState } from '@/components/GuardianView';
 import { runChecks, countIssues } from '@/lib/guardian-checks';
+import { runLoanChecks, countLoanIssues } from '@/lib/guardian-checks-lending';
 import { buildDraftSummaryPdf, type DraftSummary } from '@/lib/draft-pdf';
 import { parseNomineeDob } from '@/lib/nominee-dob';
-import type { GuardianResponse, ProposalFacts } from '@/lib/guardian-types';
+import type { DocumentFacts, GuardianResponse, LoanApplicationFacts, LoanDocumentFacts, ProposalFacts } from '@/lib/guardian-types';
 import type { ModelUsage } from '@/components/PresenterPanel';
 import { currentId, deleteDraft, loadDraft, newDraftId, normalizeCode, readIndex, saveDraft, setCurrent, type DraftMeta } from '@/lib/proposal-draft';
 import { openIds, sealIds, type IdNumbers } from '@/lib/id-seal';
@@ -490,6 +491,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const [mode, setMode] = useState<'cobrowse' | 'guardian'>('cobrowse');
   // On opening the page the customer chooses: a new policy (co-browse) or a review of a policy they already have.
   const [entry, setEntry] = useState<'choose' | 'done'>('choose');
+  // Which domain the home screen's copy addresses: insurance (the original demo) or lending (banking use case).
+  const [industry, setIndustry] = useState<'insurance' | 'lending'>('insurance');
   // Two distinct agents on the server: the one that fills the application and the one that reviews a policy.
   const [agentRole, setAgentRole] = useState<'cobrowse' | 'guardian'>('cobrowse');
   const [agentName, setAgentName] = useState('OmniCB co-browsing agent');
@@ -1841,6 +1844,18 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     smoker: profile.isSmoker,
   });
 
+  // Loan-facts counterpart to proposalFacts(), reusing the same tier-selection state rather than a
+  // separate loan-terms form: baseSumAssured's three tiers become loan-amount tiers (a simple demo
+  // mapping, not a claim about real underwriting), and tenure/rate/fee/collateral are fixed demo
+  // values, same spirit as the insurance premium already being a mock figure, not actuarial math.
+  const loanApplicationFacts = (): LoanApplicationFacts => ({
+    loanAmount: { '1cr': 500_000, '1.5cr': 750_000, '2cr': 1_000_000 }[baseSumAssured],
+    tenureMonths: 36,
+    interestRatePercent: 10.5,
+    processingFeePercent: 1.0,
+    collateralDeclared: 'none',
+  });
+
   const draftSummary = (): DraftSummary => ({
     draftNumber: draftId || 'NXP-DRAFT',
     date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
@@ -1899,10 +1914,15 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       let blob: Blob;
       let name: string;
       if (which === 'draft') {
+        // Draft-PDF export stays insurance-only: the loan flow has no draft-summary document
+        // to build, so this branch is unreachable for lending as long as the document picker
+        // only offers 'sample'/'issues' there.
         blob = await buildDraftSummaryPdf(draftSummary());
         name = `proposed-policy-draft-${draftId}.pdf`;
       } else {
-        const file = which === 'issues' ? 'sample-policy-with-issues.pdf' : 'sample-policy.pdf';
+        const file = industry === 'lending'
+          ? (which === 'issues' ? 'sample-loan-agreement-with-issues.pdf' : 'sample-loan-agreement.pdf')
+          : (which === 'issues' ? 'sample-policy-with-issues.pdf' : 'sample-policy.pdf');
         blob = await (await fetch(`/samples/${file}`)).blob();
         name = file;
       }
@@ -1935,11 +1955,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     }, CLIENT_REVIEW_TIMEOUT_MS);
     setGuardianReview((r) => ({ ...r, status: 'running', error: undefined, startedAt: Date.now() }));
     try {
-      const facts = proposalFacts();
+      const facts = industry === 'lending' ? loanApplicationFacts() : proposalFacts();
       // The review model has a limited call budget: the same document with the same application numbers
       // reuses the earlier review, and only a changed application (after a fix) or document asks again.
       const cacheKey = (() => {
-        const text = JSON.stringify([policyDoc.pages.map((p) => p.text), facts]);
+        const text = JSON.stringify([policyDoc.pages.map((p) => p.text), industry, facts]);
         let h = 5381;
         for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0;
         return `nexasure.review.${h}.${text.length}`;
@@ -1956,7 +1976,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         : await fetch('/api/guardian', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pages: policyDoc.pages, proposal: facts }),
+            body: JSON.stringify({ pages: policyDoc.pages, industry, proposal: facts }),
             signal: abort.signal,
           });
       const data = await res.json().catch(() => ({}));
@@ -1970,11 +1990,18 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           /* storage full or blocked: the review still works, it just is not remembered */
         }
       }
-      const checks = runChecks(response.review.facts, facts, { compareApplication: draftHasContent });
+      // Lending's application facts are always fixed demo data (see loanApplicationFacts()), not
+      // something the user progressively fills in the way insurance's profile/nomination fields are,
+      // so there is no "unstarted lending application" state to protect against: the comparison
+      // always runs, unlike insurance's draftHasContent-gated call below.
+      const checks = industry === 'lending'
+        ? runLoanChecks(response.review.facts as LoanDocumentFacts, facts as LoanApplicationFacts, { compareApplication: true })
+        : runChecks(response.review.facts as DocumentFacts, facts as ProposalFacts, { compareApplication: draftHasContent });
       if (!cached) recordModel(response.model, 'document review', response.ms, response.usage); // a reused review made no model call
       setGuardianSection(0);
       setReviewedSections([]);
-      setGuardianReview((r) => ({ status: 'done', response, checks, history: [...r.history, { at: Date.now(), issues: countIssues(checks), model: response.model }] }));
+      const issueCount = industry === 'lending' ? countLoanIssues(checks) : countIssues(checks);
+      setGuardianReview((r) => ({ status: 'done', response, checks, history: [...r.history, { at: Date.now(), issues: issueCount, model: response.model }] }));
     } catch (e: any) {
       if (runId !== guardianRunRef.current) return;
       const message = reviewFailureMessage({ status: e?.status, error: e?.serverError ?? (e?.status ? undefined : e?.message), timedOut });
@@ -3319,10 +3346,33 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <span className="size-1.5 rounded-full bg-[#DA291C]" />
               <span>CoverPilot by Velox AI</span>
             </div>
+            <div className="flex items-center gap-0.5 bg-[#0f172a] p-0.5 rounded-full" data-testid="industry-switcher">
+              {([['insurance', 'Insurance'], ['lending', 'Lending']] as const).map(([i, label]) => (
+                <button
+                  key={i}
+                  onClick={() => {
+                    setIndustry(i);
+                    // The loan-amount tier (baseSumAssured) is reused from the insurance cover tiers
+                    // (see loanApplicationFacts()) and otherwise keeps whatever the insurance flow left
+                    // it at. Its '1.5cr' default (₹7,50,000) would mismatch the lending sample
+                    // documents' fixed ₹5,00,000 loan amount on every fresh session, so pin it to the
+                    // matching tier on each toggle, before any application work has started.
+                    setBaseSumAssured(i === 'lending' ? '1cr' : '1.5cr');
+                  }}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all ${
+                    industry === i ? 'bg-white text-[#0f172a]' : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div className="text-center">
               <h1 className="text-xl font-bold text-[#111827]">What would you like to do?</h1>
-              <p className="text-sm text-slate-500">One voice assistant, two ways to help. Demo product, not a real insurer.</p>
-              <p className="mt-1 text-xs font-semibold text-slate-500" data-testid="hackathon-tag">{wording('buildTag')}</p>
+              <p className="text-sm text-slate-500">One voice assistant, two ways to help. Demo product, not a real {industry === 'lending' ? 'lender' : 'insurer'}.</p>
+              <p className="mt-1 text-xs font-semibold text-slate-500" data-testid="hackathon-tag">
+                {industry === 'lending' ? wording('buildTag').replace('fictional insurer', 'fictional lender') : wording('buildTag')}
+              </p>
             </div>
             {pendingResume && (
               <div className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 flex flex-wrap items-center gap-2">
@@ -3364,7 +3414,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-slate-200 hover:border-[#DA291C] bg-white p-5 shadow-sm transition-colors"
               >
                 <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Co-browsing agent</div>
-                <div className="text-base font-bold text-[#0f172a]">Start a new policy</div>
+                <div className="text-base font-bold text-[#0f172a]">{industry === 'lending' ? 'Apply for a loan' : 'Start a new policy'}</div>
                 <p className="mt-1 text-sm text-slate-600">
                   The voice assistant explains each question and fills your application with you, step by step. You only click where a declaration, signature or payment is yours to make.
                 </p>
@@ -3380,7 +3430,9 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     {
                       sender: 'agent',
                       role: 'guardian',
-                      text: 'Integrity Guardian: independent review of your proposed policy. I read the document, check it against your application and the rules, and answer every question with a page reference. I never change your application. Load a policy and press Run Integrity Guardian, or connect the live voice session to ask me directly.',
+                      text: industry === 'lending'
+                        ? 'Integrity Guardian: independent review of your proposed loan agreement. I read the document, check it against your application and the rules, and answer every question with a page reference. I never change your application. Load a loan agreement and press Run Integrity Guardian, or connect the live voice session to ask me directly.'
+                        : 'Integrity Guardian: independent review of your proposed policy. I read the document, check it against your application and the rules, and answer every question with a page reference. I never change your application. Load a policy and press Run Integrity Guardian, or connect the live voice session to ask me directly.',
                       time: 'Just now',
                     },
                   ]);
@@ -3388,11 +3440,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-transparent bg-[#0f172a] hover:bg-[#1e293b] p-5 shadow-sm transition-colors"
               >
                 <div className="text-[11px] font-bold uppercase tracking-wide text-white">Independent reviewer · Integrity Guardian</div>
-                <div className="text-base font-bold text-white">Review a policy</div>
+                <div className="text-base font-bold text-white">{industry === 'lending' ? 'Review my loan agreement' : 'Review a policy'}</div>
                 <p className="mt-1 text-sm text-slate-300">
-                  Review a proposed policy (this demo uses sample documents). Integrity Guardian explains it section by section, checks it against your application and the rules, and answers every question with page references.
+                  Review a proposed {industry === 'lending' ? 'loan agreement' : 'policy'} (this demo uses sample documents). Integrity Guardian explains it section by section, checks it against your application and the rules, and answers every question with page references.
                 </p>
-                <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">Review my policy →</span>
+                <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">{industry === 'lending' ? 'Review my loan agreement →' : 'Review my policy →'}</span>
               </button>
             </div>
             <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-4 text-center text-xs text-slate-500">
@@ -3818,7 +3870,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 activeStep > 2 ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : activeStep === 2 ? 'bg-[#DA291C] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
               }`}>
                 {activeStep > 2 ? '✓' : '2'}</span>
-              <span>2. Cover & Riders</span>
+              <span>2. {industry === 'lending' ? 'Loan Amount & Tenure' : 'Cover & Riders'}</span>
             </button>
 
             <span className="text-slate-600">→</span>
@@ -3969,15 +4021,18 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           )}
 
           {mode === 'guardian' && (
+            // The draft-PDF option (canUseDraft below) stays insurance-only, since loadGuardianDoc's
+            // 'draft' branch is not wired for a loan draft summary; it is disabled outright under
+            // lending rather than relying on the document-picker's own labels to keep it out of reach.
             <GuardianView
               doc={policyDoc}
               review={guardianReview}
               currentSection={guardianSection}
               reviewedSections={reviewedSections}
               askedQuestions={askedQuestions}
-              comparing={draftHasContent}
+              comparing={industry === 'lending' ? true : draftHasContent}
               allowOwnFile={ALLOW_OWN_FILES}
-              canUseDraft={maxReachableStep >= 5 || stepIssues[1].length === 0}
+              canUseDraft={industry !== 'lending' && (maxReachableStep >= 5 || stepIssues[1].length === 0)}
               onFile={(f) => { resetGuardian(); loadPolicyFile(f); }}
               onSample={loadGuardianDoc}
               onClear={() => { setPolicyDoc(null); agentRef.current?.clearPolicyDoc(); resetGuardian(); }}
@@ -4544,7 +4599,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   }}
                   className="px-5 py-2 rounded-full bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
                 >
-                  <span>Continue to Step 2: Cover & Riders</span>
+                  <span>Continue to Step 2: {industry === 'lending' ? 'Loan Amount & Tenure' : 'Cover & Riders'}</span>
                   <span>→</span>
                 </button>
               </div>
@@ -5458,15 +5513,21 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <button onClick={downloadDraftSummary} className="px-3 py-1 rounded-lg bg-white border border-slate-300 font-semibold">
                     Download proposed policy (draft)
                   </button>
-                  <button
-                    onClick={async () => {
-                      setMode('guardian');
-                      await loadGuardianDoc('draft');
-                    }}
-                    className="px-3 py-1 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white font-semibold"
-                  >
-                    Review it with Integrity Guardian
-                  </button>
+                  {/* loadGuardianDoc('draft') only knows how to build an insurance proposal PDF
+                      (buildDraftSummaryPdf/draftSummary()), so this button stays insurance-only,
+                      same as GuardianView's canUseDraft above — there is no lending equivalent of
+                      "your own proposed loan draft" to review yet. */}
+                  {industry !== 'lending' && (
+                    <button
+                      onClick={async () => {
+                        setMode('guardian');
+                        await loadGuardianDoc('draft');
+                      }}
+                      className="px-3 py-1 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white font-semibold"
+                    >
+                      Review it with Integrity Guardian
+                    </button>
+                  )}
                   <span className="text-[11px] text-slate-500">A proposed policy generated from your application, not an issued policy and not proof of insurance.</span>
                 </div>
               </div>
@@ -5728,7 +5789,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           {/* Premium Breakdown Card */}
           <div className="nx-card p-3 shrink-0">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Premium Summary</h3>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">{industry === 'lending' ? 'EMI Summary' : 'Premium Summary'}</h3>
               <button
                 type="button"
                 onClick={() => setShowPremiumDetail((v) => !v)}

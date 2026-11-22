@@ -1,15 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GuardianModelOutputError, attemptTimeoutMs, failureKind, parseModelJson, reviewDocument } from './guardian-review.ts';
+import { GuardianInputError, GuardianModelOutputError, attemptTimeoutMs, failureKind, parseInput, parseModelJson, reviewDocument } from './guardian-review.ts';
 import { CLIENT_REVIEW_TIMEOUT_MS, SLOW_NOTICE_MS, elapsedSeconds, reviewFailureMessage } from './guardian-timing.ts';
 import { MetaApiError } from './meta.ts';
 
 const SECRET = 'Priya Sharma lives at 12 Sample Road Pune 411001';
 const INPUT = {
   pages: [{ page: 1, text: `Policyholder ${SECRET}. Sum assured 1 crore.` }],
+  industry: 'insurance' as const,
   proposal: { sumAssured: '1.5cr' as const, monthlyPremium: 1050, termYears: 30, riders: [], nomineeCount: 1, nomineesTotalShare: 100, anyMinorNominee: false, smoker: false },
 };
 const GOOD = JSON.stringify({ documentKind: 'proposed policy', overall: 'ok', sections: [], facts: {} });
+
+const VALID_INSURANCE_BODY = {
+  pages: [{ page: 1, text: 'Sum assured 1 crore.' }],
+  proposal: { sumAssured: '1cr', monthlyPremium: 1000, termYears: 20, riders: [], nomineeCount: 1, nomineesTotalShare: 100, anyMinorNominee: false, smoker: null },
+};
+
+const VALID_LOAN_BODY = {
+  pages: [{ page: 1, text: 'Loan amount Rs 5,00,000.' }],
+  industry: 'lending',
+  proposal: { loanAmount: 500_000, tenureMonths: 36, interestRatePercent: 10.5, processingFeePercent: 1, collateralDeclared: null },
+};
 
 function withEnv<T>(fn: () => Promise<T>): Promise<T> {
   const saved = { ...process.env };
@@ -149,6 +161,34 @@ test('review failure wording is plain and never exposes provider text', () => {
   assert.equal(reviewFailureMessage({ status: 400, error: 'pages must be 1 to 120 items' }), 'pages must be 1 to 120 items');
   assert.match(reviewFailureMessage({ status: 502, error: 'The review model did not answer in time' }), /did not answer in time.*Try again/);
   assert.match(reviewFailureMessage({}), /no answer/);
+});
+
+test('parseInput: a body with no industry field defaults to insurance, unchanged from before', () => {
+  const parsed = parseInput(VALID_INSURANCE_BODY);
+  assert.equal(parsed.industry, 'insurance');
+  assert.deepEqual(parsed.proposal, { sumAssured: '1cr', monthlyPremium: 1000, termYears: 20, riders: [], nomineeCount: 1, nomineesTotalShare: 100, anyMinorNominee: false, smoker: null });
+});
+
+test('parseInput: industry "insurance" explicitly behaves the same as omitting it', () => {
+  const parsed = parseInput({ ...VALID_INSURANCE_BODY, industry: 'insurance' });
+  assert.equal(parsed.industry, 'insurance');
+});
+
+test('parseInput: a well-formed lending body returns industry "lending" and a correctly-shaped LoanApplicationFacts', () => {
+  const parsed = parseInput(VALID_LOAN_BODY);
+  assert.equal(parsed.industry, 'lending');
+  assert.deepEqual(parsed.proposal, { loanAmount: 500_000, tenureMonths: 36, interestRatePercent: 10.5, processingFeePercent: 1, collateralDeclared: null });
+});
+
+test('parseInput: a lending body missing a required numeric field is rejected like a malformed insurance one', () => {
+  const missingField = { ...VALID_LOAN_BODY, proposal: { tenureMonths: 36, interestRatePercent: 10.5, processingFeePercent: 1, collateralDeclared: null } };
+  assert.throws(() => parseInput(missingField), GuardianInputError);
+  assert.throws(() => parseInput({ ...VALID_INSURANCE_BODY, proposal: { ...VALID_INSURANCE_BODY.proposal, monthlyPremium: undefined } }), GuardianInputError);
+});
+
+test('parseInput: a lending body with a string numeric field is rejected, not silently coerced', () => {
+  const stringAmount = { ...VALID_LOAN_BODY, proposal: { ...VALID_LOAN_BODY.proposal, loanAmount: '500000' } };
+  assert.throws(() => parseInput(stringAmount), GuardianInputError);
 });
 
 test('timing helpers', () => {
