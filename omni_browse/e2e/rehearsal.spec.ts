@@ -83,6 +83,7 @@ test('REHEARSAL The 3-minute flow in support/docs/DEMO_SCRIPT.md, start to finis
     t0 = Date.now();
 
     await beat('Opening choice, then accept the co-browsing session', '0:00-0:12', async () => {
+      await page.getByRole('button', { name: /Explore insurance/ }).click();
       await expect(page.getByRole('button', { name: /Start a new policy/ })).toBeVisible();
       await expect(page.getByRole('button', { name: /Review a policy/ })).toBeVisible();
       await page.getByRole('button', { name: /Start a new policy/ }).click();

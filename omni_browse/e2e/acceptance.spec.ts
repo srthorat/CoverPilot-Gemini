@@ -94,7 +94,8 @@ test.beforeAll(async ({ browser }) => {
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.goto('/');
-  // The page opens on a choice: a new policy or a review of an existing one.
+  // The page opens on an industry choice (insurance or lending), then a new/review choice for it.
+  await page.getByRole('button', { name: /Explore insurance/ }).click();
   await expect(page.getByRole('button', { name: /Start a new policy/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Review a policy/ })).toBeVisible();
   await page.getByRole('button', { name: /Start a new policy/ }).click();
@@ -208,6 +209,7 @@ test('AC-12 A failing model call changes no data (see the separate bad-key run)'
   test.skip(!bad, 'set FAILURE_URL to an instance started with an invalid Meta key (support/scripts/run-acceptance.sh does this)');
   const p = await page.context().newPage();
   await p.goto(bad!);
+  await p.getByRole('button', { name: /Explore insurance/ }).click();
   await p.getByRole('button', { name: /Start a new policy/ }).click();
   await p.getByRole('button', { name: 'Sample PAN Card' }).click();
   await expect(p.getByText(/Failed|failed/).first()).toBeVisible({ timeout: 60_000 });
@@ -430,6 +432,7 @@ test('AC-17 A failing review model shows a clear error and no findings (bad-key 
   test.skip(!bad, 'set FAILURE_URL to an instance started with an invalid Meta key');
   const p = await page.context().newPage();
   await p.goto(bad!);
+  await p.getByRole('button', { name: /Explore insurance/ }).click();
   await p.getByRole('button', { name: /Start a new policy/ }).click();
   await p.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
   await p.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();

@@ -42,6 +42,7 @@ test('CAP-01 A visitor is told the assistant is busy when it is full, and gets i
     await page.goto(BASE);
     await page.evaluate(() => localStorage.clear());
     await page.goto(BASE);
+    await page.getByRole('button', { name: /Explore insurance/ }).click();
     await page.getByRole('button', { name: /Start a new policy/ }).click();
     await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
     try {
@@ -57,6 +58,7 @@ test('CAP-01 A visitor is told the assistant is busy when it is full, and gets i
     await expect.poll(() => docker('ps', '-q', '--filter', `name=${NAME}`).trim() === '', { timeout: 90_000, intervals: [2000] }).toBe(true);
     await page.waitForTimeout(3000);
     await page.reload();
+    await page.getByRole('button', { name: /Explore insurance/ }).click();
     await page.getByRole('button', { name: /Start a new policy/ }).click();
     await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
     await expect(page.getByText(/Live session connected/)).toBeVisible({ timeout: 60_000 });

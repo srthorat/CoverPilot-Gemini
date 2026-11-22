@@ -105,7 +105,7 @@ class ScreenStateInjector(FrameProcessor):
                 m["content"] = orig
         # System prompt: static (cacheable) part first, then memory and the live form state.
         role = s.role
-        static = build_system_prompt(s.lang, s.accent, s.llm_model or self._settings.spark_model, role)
+        static = build_system_prompt(s.lang, s.accent, s.llm_model or self._settings.spark_model, role, industry=s.industry)
         tail = []
         if s.memory_text:
             tail.append(s.memory_text)

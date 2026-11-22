@@ -25,6 +25,9 @@ test('A11Y-01 Axe scan of the choice screen, Step 1, the gate message, Steps 2 t
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.goto('/');
+  await expect(page.getByRole('button', { name: /Explore insurance/ })).toBeVisible();
+  await scan(page, 'industry choice screen');
+  await page.getByRole('button', { name: /Explore insurance/ }).click();
   await expect(page.getByRole('button', { name: /Start a new policy/ })).toBeVisible();
   await scan(page, 'choice screen');
   await page.getByRole('button', { name: /Start a new policy/ }).click();

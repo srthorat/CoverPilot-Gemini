@@ -13,6 +13,7 @@ async function reachStep2(page: Page) {
   await page.goto(BASE);
   await page.evaluate(() => localStorage.clear());
   await page.goto(BASE);
+  await page.getByRole('button', { name: /Explore insurance/ }).click();
   await page.getByRole('button', { name: /Start a new policy/ }).click();
   await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
   await expect(page.getByText(/Live session connected/)).toBeVisible({ timeout: 60_000 });
@@ -55,6 +56,7 @@ test('LS-02 Switching to Marathi on step 1 right after the name guidance replays
   await page.goto(BASE);
   await page.evaluate(() => localStorage.clear());
   await page.goto(BASE);
+  await page.getByRole('button', { name: /Explore insurance/ }).click();
   await page.getByRole('button', { name: /Start a new policy/ }).click();
   await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
   await expect(page.getByText(/Live session connected/)).toBeVisible({ timeout: 60_000 });

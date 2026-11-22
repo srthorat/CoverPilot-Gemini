@@ -37,6 +37,7 @@ test('GUARDIAN loop: every run shows its findings, or says clearly why not', asy
       await page.goto(BASE);
       await page.evaluate(() => localStorage.clear());
       await page.goto(BASE);
+      await page.getByRole('button', { name: /Explore insurance/ }).click();
       await page.getByRole('button', { name: /Start a new policy/ }).click();
       if (WITH_SESSION) {
         await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();

@@ -196,6 +196,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     gender: '',
     annualIncome: '',
     isSmoker: null as boolean | null,
+    address: '',
+    employerName: '',
     city: '',
     pincode: '',
     // Identity numbers stay in the browser: they are not part of the screen state sent to the agent,
@@ -206,6 +208,17 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   });
   // Where a value came from, so a sample scan is labelled as such (typing replaces it)
   const [idFromSample, setIdFromSample] = useState<{ aadhaar: boolean; pan: boolean }>({ aadhaar: false, pan: false });
+
+  // Aadhaar e-KYC via OTP: a text-only alternative to scanning a document image. No real UIDAI call is
+  // made; the "sent" OTP is shown on screen since there is no SMS to receive in a demo.
+  const [aadhaarOtp, setAadhaarOtp] = useState<{ stage: 'idle' | 'sent' | 'verified'; sentCode: string; typed: string; consent: boolean }>({
+    stage: 'idle',
+    sentCode: '',
+    typed: '',
+    consent: false,
+  });
+  // PAN-based CIBIL fetch: a soft inquiry demo, same spirit as the Aadhaar OTP block.
+  const [cibilCheck, setCibilCheck] = useState<{ stage: 'idle' | 'checking' | 'done'; score: number | null }>({ stage: 'idle', score: null });
 
   // Step 2: Plan & Rider Customization
   const [baseSumAssured, setBaseSumAssured] = useState<'1cr' | '1.5cr' | '2cr'>('1.5cr');
@@ -238,6 +251,9 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     appointeeRelation: 'Grandparent',
     mwpaTrustEnabled: false,
   });
+  // Lending only: a co-applicant/nominee is genuinely optional for a personal loan (unlike insurance,
+  // where a nominee is mandatory), so the whole section is hidden until the customer opts in.
+  const [wantsCoApplicant, setWantsCoApplicant] = useState(false);
 
   // Step 2: Complex Benefit Ladders & Living Benefit Tiers
   const [ciTier, setCiTier] = useState<'tier1' | 'tier2' | 'tier3'>('tier2'); // Silver 10L (₹89), Gold 25L (₹149), Platinum 50L (₹269)
@@ -353,21 +369,42 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   });
   const [clickIndicators, setClickIndicators] = useState<Array<{ id: number; x: number; y: number }>>([]);
   
-  const GREETING_TEXT: Record<'en' | 'hi' | 'mr', string> = {
-    en: 'Welcome to NexaSure! I am OmniCB Agent. Connecting your secure live voice session now.',
-    hi: 'NexaSure में आपका स्वागत है! मैं OmniCB एजेंट हूँ। आपका सुरक्षित लाइव वॉइस सत्र अभी जोड़ रहा हूँ।',
-    mr: 'NexaSure मध्ये आपले स्वागत आहे! मी OmniCB एजंट आहे. तुमचे सुरक्षित लाइव्ह व्हॉइस सत्र आता जोडत आहे.',
+  const GREETING_TEXT: Record<'insurance' | 'lending', Record<'en' | 'hi' | 'mr', string>> = {
+    insurance: {
+      en: 'Welcome to NexaSure! I am OmniCB Agent. Connecting your secure live voice session now.',
+      hi: 'NexaSure में आपका स्वागत है! मैं OmniCB एजेंट हूँ। आपका सुरक्षित लाइव वॉइस सत्र अभी जोड़ रहा हूँ।',
+      mr: 'NexaSure मध्ये आपले स्वागत आहे! मी OmniCB एजंट आहे. तुमचे सुरक्षित लाइव्ह व्हॉइस सत्र आता जोडत आहे.',
+    },
+    lending: {
+      en: 'Welcome to Lendara! I am OmniCB Agent. Connecting your secure live voice session now.',
+      hi: 'Lendara में आपका स्वागत है! मैं OmniCB एजेंट हूँ। आपका सुरक्षित लाइव वॉइस सत्र अभी जोड़ रहा हूँ।',
+      mr: 'Lendara मध्ये आपले स्वागत आहे! मी OmniCB एजंट आहे. तुमचे सुरक्षित लाइव्ह व्हॉइस सत्र आता जोडत आहे.',
+    },
   };
-  // The Guardian's own lines for the same three moments, used when the live session is opened from "Review a policy".
-  const GUARDIAN_GREETING_TEXT: Record<'en' | 'hi' | 'mr', string> = {
-    en: 'Welcome to NexaSure. I am Integrity Guardian: an independent review of your proposed policy. Connecting your secure live voice session now.',
-    hi: 'NexaSure में आपका स्वागत है। मैं Integrity Guardian हूँ: आपकी प्रस्तावित पॉलिसी की स्वतंत्र समीक्षा। आपका सुरक्षित लाइव वॉइस सत्र अभी जोड़ रहा हूँ।',
-    mr: 'NexaSure मध्ये आपले स्वागत आहे. मी Integrity Guardian आहे: तुमच्या प्रस्तावित पॉलिसीचे स्वतंत्र पुनरावलोकन. तुमचे सुरक्षित लाइव्ह व्हॉइस सत्र आता जोडत आहे.',
+  // The Guardian's own lines for the same three moments, used when the live session is opened from "Review a policy" / "Review my loan agreement".
+  const GUARDIAN_GREETING_TEXT: Record<'insurance' | 'lending', Record<'en' | 'hi' | 'mr', string>> = {
+    insurance: {
+      en: 'Welcome to NexaSure. I am Integrity Guardian: an independent review of your proposed policy. Connecting your secure live voice session now.',
+      hi: 'NexaSure में आपका स्वागत है। मैं Integrity Guardian हूँ: आपकी प्रस्तावित पॉलिसी की स्वतंत्र समीक्षा। आपका सुरक्षित लाइव वॉइस सत्र अभी जोड़ रहा हूँ।',
+      mr: 'NexaSure मध्ये आपले स्वागत आहे. मी Integrity Guardian आहे: तुमच्या प्रस्तावित पॉलिसीचे स्वतंत्र पुनरावलोकन. तुमचे सुरक्षित लाइव्ह व्हॉइस सत्र आता जोडत आहे.',
+    },
+    lending: {
+      en: 'Welcome to Lendara. I am Integrity Guardian: an independent review of your loan agreement. Connecting your secure live voice session now.',
+      hi: 'Lendara में आपका स्वागत है। मैं Integrity Guardian हूँ: आपके लोन एग्रीमेंट की स्वतंत्र समीक्षा। आपका सुरक्षित लाइव वॉइस सत्र अभी जोड़ रहा हूँ।',
+      mr: 'Lendara मध्ये आपले स्वागत आहे. मी Integrity Guardian आहे: तुमच्या कर्ज कराराचे स्वतंत्र पुनरावलोकन. तुमचे सुरक्षित लाइव्ह व्हॉइस सत्र आता जोडत आहे.',
+    },
   };
-  const GUARDIAN_WELCOME_TEXT: Record<'en' | 'hi' | 'mr', string> = {
-    en: 'Your secure live session is connected. This is an independent review of your proposed policy: I read the document, check it against your application and the rules, and I never change your application. Press Run Integrity Guardian for the full review, or ask me anything about the policy and I will answer with the page number.',
-    hi: 'आपका सुरक्षित लाइव सत्र जुड़ गया है। यह आपकी प्रस्तावित पॉलिसी की स्वतंत्र समीक्षा है: मैं दस्तावेज़ पढ़ता हूँ, उसे आपके आवेदन और नियमों से मिलाता हूँ, और आपके आवेदन में कभी कोई बदलाव नहीं करता। पूरी समीक्षा के लिए Run Integrity Guardian दबाएँ, या पॉलिसी के बारे में कुछ भी पूछें, मैं पृष्ठ संख्या के साथ उत्तर दूँगा।',
-    mr: 'तुमचे सुरक्षित लाइव्ह सत्र जोडले गेले आहे. हे तुमच्या प्रस्तावित पॉलिसीचे स्वतंत्र पुनरावलोकन आहे: मी दस्तऐवज वाचतो, तो तुमच्या अर्जाशी आणि नियमांशी पडताळतो, आणि तुमच्या अर्जात कधीही बदल करत नाही. पूर्ण पुनरावलोकनासाठी Run Integrity Guardian दाबा, किंवा पॉलिसीबद्दल काहीही विचारा, मी पान क्रमांकासह उत्तर देईन.',
+  const GUARDIAN_WELCOME_TEXT: Record<'insurance' | 'lending', Record<'en' | 'hi' | 'mr', string>> = {
+    insurance: {
+      en: 'Your secure live session is connected. This is an independent review of your proposed policy: I read the document, check it against your application and the rules, and I never change your application. Press Run Integrity Guardian for the full review, or ask me anything about the policy and I will answer with the page number.',
+      hi: 'आपका सुरक्षित लाइव सत्र जुड़ गया है। यह आपकी प्रस्तावित पॉलिसी की स्वतंत्र समीक्षा है: मैं दस्तावेज़ पढ़ता हूँ, उसे आपके आवेदन और नियमों से मिलाता हूँ, और आपके आवेदन में कभी कोई बदलाव नहीं करता। पूरी समीक्षा के लिए Run Integrity Guardian दबाएँ, या पॉलिसी के बारे में कुछ भी पूछें, मैं पृष्ठ संख्या के साथ उत्तर दूँगा।',
+      mr: 'तुमचे सुरक्षित लाइव्ह सत्र जोडले गेले आहे. हे तुमच्या प्रस्तावित पॉलिसीचे स्वतंत्र पुनरावलोकन आहे: मी दस्तऐवज वाचतो, तो तुमच्या अर्जाशी आणि नियमांशी पडताळतो, आणि तुमच्या अर्जात कधीही बदल करत नाही. पूर्ण पुनरावलोकनासाठी Run Integrity Guardian दाबा, किंवा पॉलिसीबद्दल काहीही विचारा, मी पान क्रमांकासह उत्तर देईन.',
+    },
+    lending: {
+      en: 'Your secure live session is connected. This is an independent review of your loan agreement: I read the document, check it against your application and the rules, and I never change your application. Press Run Integrity Guardian for the full review, or ask me anything about the loan and I will answer with the page number.',
+      hi: 'आपका सुरक्षित लाइव सत्र जुड़ गया है। यह आपके लोन एग्रीमेंट की स्वतंत्र समीक्षा है: मैं दस्तावेज़ पढ़ता हूँ, उसे आपके आवेदन और नियमों से मिलाता हूँ, और आपके आवेदन में कभी कोई बदलाव नहीं करता। पूरी समीक्षा के लिए Run Integrity Guardian दबाएँ, या लोन के बारे में कुछ भी पूछें, मैं पृष्ठ संख्या के साथ उत्तर दूँगा।',
+      mr: 'तुमचे सुरक्षित लाइव्ह सत्र जोडले गेले आहे. हे तुमच्या कर्ज कराराचे स्वतंत्र पुनरावलोकन आहे: मी दस्तऐवज वाचतो, तो तुमच्या अर्जाशी आणि नियमांशी पडताळतो, आणि तुमच्या अर्जात कधीही बदल करत नाही. पूर्ण पुनरावलोकनासाठी Run Integrity Guardian दाबा, किंवा कर्जाबद्दल काहीही विचारा, मी पान क्रमांकासह उत्तर देईन.',
+    },
   };
   // Which agent a transcript line came from decides its label; lines without a role predate the two-agent split and are OmniCB's.
   const agentLabel = (role?: 'cobrowse' | 'guardian') => (role === 'guardian' ? 'Integrity Guardian' : 'OmniCB Agent');
@@ -460,7 +497,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   // Step 2 needs a decision: at least one rider, or an explicit "no riders".
   const [noRiders, setNoRiders] = useState(false);
   // A document never overwrites what the customer typed: a difference is shown and the customer picks.
-  type DocDiscrepancy = { field: 'fullName' | 'dob' | 'pincode' | 'city' | 'gender' | 'annualIncome'; label: string; typed: string; fromDocument: string; source: string };
+  type DocDiscrepancy = { field: 'fullName' | 'dob' | 'pincode' | 'city' | 'gender' | 'annualIncome' | 'address' | 'employerName'; label: string; typed: string; fromDocument: string; source: string };
   // Material answers the agent entered (income, smoking status, nominees) wait for the customer's click:
   // Confirm keeps them, Undo restores the previous value. A spoken "yes" never counts, because speech
   // recognition can be wrong. Typing or choosing the value yourself needs no approval.
@@ -493,6 +530,25 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const [entry, setEntry] = useState<'choose' | 'done'>('choose');
   // Which domain the home screen's copy addresses: insurance (the original demo) or lending (banking use case).
   const [industry, setIndustry] = useState<'insurance' | 'lending'>('insurance');
+  // The seed chat bubble is written for the default industry (insurance); rebrand it if the customer
+  // picks lending on the home screen before any real conversation has started. Uses rawSetChatMessages,
+  // not the wrapped setChatMessages: that wrapper stamps a `role` onto any new agent-message object once
+  // modeRef is set, which would satisfy "has a role" after the very first run and permanently block this
+  // effect from ever rebranding the bubble again on a later industry change.
+  useEffect(() => {
+    rawSetChatMessages((prev) =>
+      prev.length === 1 && prev[0].sender === 'agent'
+        ? [{
+            ...prev[0],
+            text: industry === 'lending'
+              ? "Welcome to Lendara! I am OmniCB Agent. When you are ready, click 'Accept and start co-browsing' to begin our secure live voice session."
+              : "Welcome to NexaSure! I am OmniCB Agent. When you are ready, click 'Accept and start co-browsing' to begin our secure live voice session.",
+          }]
+        : prev
+    );
+  }, [industry]);
+  // The home screen is two steps: 1 picks the industry (large explained tiles), 2 picks co-browse vs review.
+  const [homeStep, setHomeStep] = useState<1 | 2>(1);
   // Two distinct agents on the server: the one that fills the application and the one that reviews a policy.
   const [agentRole, setAgentRole] = useState<'cobrowse' | 'guardian'>('cobrowse');
   const [agentName, setAgentName] = useState('OmniCB co-browsing agent');
@@ -722,7 +778,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     if (!profile.dob) unfilled.push('field-dob');
     if (!profile.gender) unfilled.push('field-gender');
     if (!profile.annualIncome) unfilled.push('field-annual-income');
-    if (profile.isSmoker === null) unfilled.push('field-smoking');
+    if (industry !== 'lending' && profile.isSmoker === null) unfilled.push('field-smoking');
     if (!profile.city) unfilled.push('field-city');
     if (!profile.pincode) unfilled.push('field-city');
 
@@ -848,7 +904,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       // 12s one). The memory summary already lands as a text-only chat bubble just below, so skip the spoken line
       // on Vertex and let the customer's first real turn start the conversation.
       const welcomeMsg = guardianSession && !resuming
-        ? GUARDIAN_WELCOME_TEXT[selectedLanguage]
+        ? GUARDIAN_WELCOME_TEXT[industry][selectedLanguage]
         : resuming
         ? MODEL_PROVIDER_PUBLIC === 'vertex'
           ? ''
@@ -857,6 +913,12 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           : selectedLanguage === 'mr'
           ? 'पुन्हा स्वागत! आतापर्यंतचे आपले संभाषण माझ्याकडे आहे. जिथे थांबलो होतो तिथून पुढे जाऊया.'
           : 'Welcome back. I have our conversation so far, so we can carry on where we stopped.'
+        : industry === 'lending'
+        ? (selectedLanguage === 'hi'
+          ? 'नमस्ते! सुरक्षित लाइव सत्र जुड़ गया है। मैं आपका लोन आवेदन फॉर्म देख रहा हूँ। कृपया अपना पूरा नाम बताएं, या कोई भी प्रश्न पूछें।'
+          : selectedLanguage === 'mr'
+          ? 'नमस्कार! सुरक्षित लाइव्ह सत्र सुरू झाले आहे. मी तुमचा कर्ज अर्ज पाहत आहे. कृपया तुमचे पूर्ण नाव सांगा किंवा कोणताही प्रश्न विचारा.'
+          : 'Welcome! Your secure live session is connected. I can see your loan application form. Start with your full legal name, or ask me anything.')
         : selectedLanguage === 'hi'
         ? 'नमस्ते! सुरक्षित लाइव सत्र जुड़ गया है। मैं आपका फॉर्म देख रहा हूँ। कृपया अपना पूरा नाम बताएं, या कोई भी प्रश्न पूछें।'
         : selectedLanguage === 'mr'
@@ -867,7 +929,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       // user gesture), and the agent's own welcome follows once it has ended and the WebRTC
       // session is ready. The agent is told not to greet on its own (autoWelcome: false).
       welcomeRef.current = { text: welcomeMsg, lang: selectedLanguage, greetingDone: false, ready: false, spoken: false };
-      speakText((guardianSession ? GUARDIAN_GREETING_TEXT : GREETING_TEXT)[selectedLanguage], selectedLanguage, () => {
+      speakText((guardianSession ? GUARDIAN_GREETING_TEXT : GREETING_TEXT)[industry][selectedLanguage], selectedLanguage, () => {
         welcomeRef.current.greetingDone = true;
         maybeSpeakAgentWelcome();
       });
@@ -1933,6 +1995,63 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     }
   };
 
+  const sendAadhaarOtp = () => {
+    if (!/^\d{12}$/.test(profile.aadhaarNumber) || !aadhaarOtp.consent) return;
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    setAadhaarOtp((p) => ({ ...p, stage: 'sent', sentCode: code, typed: '' }));
+    setChatMessages((prev) => [
+      ...prev,
+      {
+        sender: 'agent',
+        text: `Demo OTP sent to the mobile number linked to this Aadhaar (no real SMS is sent): ${code}. This simulates UIDAI e-KYC; your Aadhaar number itself is never shown to ${roleLabel('agent')}.`,
+        time: stampNow(),
+      },
+    ]);
+  };
+
+  const verifyAadhaarOtp = () => {
+    if (aadhaarOtp.typed.length !== 6) return;
+    if (aadhaarOtp.typed !== aadhaarOtp.sentCode) {
+      setChatMessages((prev) => [...prev, { sender: 'agent', text: 'That OTP does not match. Please re-enter the 6-digit code shown above.', time: stampNow() }]);
+      return;
+    }
+    setAadhaarOtp((p) => ({ ...p, stage: 'verified' }));
+    setIdFromSample((p) => ({ ...p, aadhaar: true }));
+    const demo = { fullName: 'Priya Sharma', dob: '15/08/1992', gender: 'Female', city: 'Pune', pincode: '411038' };
+    setProfile((p) => ({
+      ...p,
+      fullName: p.fullName || demo.fullName,
+      dob: p.dob || demo.dob,
+      gender: p.gender || demo.gender,
+      city: p.city || demo.city,
+      pincode: p.pincode || demo.pincode,
+    }));
+    setChatMessages((prev) => [
+      ...prev,
+      {
+        sender: 'agent',
+        text: `Aadhaar e-KYC verified. UIDAI returns your name, date of birth and address (never the Aadhaar number itself) — already filled wherever the field was blank.`,
+        time: stampNow(),
+      },
+    ]);
+  };
+
+  const checkCibilScore = () => {
+    if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(profile.panNumber)) return;
+    setCibilCheck({ stage: 'checking', score: null });
+    setTimeout(() => {
+      setCibilCheck({ stage: 'done', score: 780 });
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          sender: 'agent',
+          text: `CIBIL score fetched using your PAN: 780 (Excellent). This is a soft inquiry and does not affect your credit score.`,
+          time: stampNow(),
+        },
+      ]);
+    }, 900);
+  };
+
   const downloadDraftSummary = async () => {
     const blob = await buildDraftSummaryPdf(draftSummary());
     const a = document.createElement('a');
@@ -2105,7 +2224,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     const cur = profileRef.current as Record<string, any>;
     const norm = (field: string, v: string) =>
       field === 'fullName' ? v.toUpperCase().replace(/[^A-Z]/g, '') : field === 'gender' ? v.trim().charAt(0).toUpperCase() : v.replace(/\W/g, '').toUpperCase();
-    const labels: Record<string, string> = { fullName: 'Name', dob: 'Date of birth', pincode: 'PIN code', city: 'City', gender: 'Gender', annualIncome: 'Annual income' };
+    const labels: Record<string, string> = { fullName: 'Name', dob: 'Date of birth', pincode: 'PIN code', city: 'City', gender: 'Gender', annualIncome: 'Annual income', address: 'Address', employerName: 'Employer name' };
     const patch: Record<string, string> = {};
     const found: DocDiscrepancy[] = [];
     for (const [field, value] of Object.entries(incoming)) {
@@ -2164,10 +2283,10 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           time: stampNow(),
         },
       ]);
-      if (f.annualIncome) {
-        speakText(`Your salary slip shows an annual income of ${Number(f.annualIncome).toLocaleString('en-IN')} rupees. I am filling it in now.`, selectedLanguage);
-        glideAgentCursorToElement('field-annual-income', 'Populate annual income from salary slip', () => {
-          reconcileDocument('salary slip', { annualIncome: incomeRangeFor(f.annualIncome || ''), fullName: f.fullName || '' });
+      if (f.annualIncome || f.employerName) {
+        speakText(`Your salary slip shows an annual income of ${Number(f.annualIncome).toLocaleString('en-IN')} rupees${f.employerName ? `, employer ${f.employerName}` : ''}. I am filling it in now.`, selectedLanguage);
+        glideAgentCursorToElement('field-annual-income', 'Populate annual income and employer from salary slip', () => {
+          reconcileDocument('salary slip', { annualIncome: f.annualIncome ? incomeRangeFor(f.annualIncome) : '', fullName: f.fullName || '', employerName: f.employerName || '' });
         });
       }
       track('ocr_scan', { step: activeStep, lang: selectedLanguage, meta: { type: 'salary-slip', ok: true, ownFile: Boolean(uploadUrl) } });
@@ -2290,6 +2409,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         fullName: string | null;
         dob: string | null;
         gender: string | null;
+        address: string | null;
         pincode: string | null;
         city?: string | null;
         idNumberMasked: string | null;
@@ -2297,6 +2417,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       const summary = [
         f.fullName && `Name: ${f.fullName}`,
         f.dob && `DOB: ${f.dob}`,
+        f.address && `Address: ${f.address}`,
         f.pincode && `Pincode: ${f.pincode}`,
         f.idNumberMasked ? `ID: ${f.idNumberMasked}` : `ID number: hidden before reading`,
       ]
@@ -2314,7 +2435,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       ]);
       // Named here so the agent's own next reply does not re-ask for a field this scan already filled
       // (Vertex has no separate TTS: this line is a model generation too, so it needs the full picture).
-      const filledLabels = [f.fullName && 'name', f.dob && 'date of birth', f.gender && 'gender', f.pincode && 'PIN code', f.city && 'city'].filter(Boolean) as string[];
+      const filledLabels = [f.fullName && 'name', f.dob && 'date of birth', f.gender && 'gender', f.address && 'address', f.pincode && 'PIN code', f.city && 'city'].filter(Boolean) as string[];
       const filledPhrase = filledLabels.length ? ` Already filled from it: ${filledLabels.join(', ')}.` : '';
       const voice =
         selectedLanguage === 'hi'
@@ -2326,7 +2447,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         // A sample's ID number is known to the app; a real upload's number was hidden before reading,
         // so the customer types it into Identity records.
         if (!uploadUrl) setIdFromSample((prev) => ({ ...prev, [type]: true }));
-        reconcileDocument(`${label} card`, { fullName: f.fullName || '', dob: f.dob || '', pincode: f.pincode || '', city: f.city || '', gender });
+        reconcileDocument(`${label} card`, { fullName: f.fullName || '', dob: f.dob || '', address: f.address || '', pincode: f.pincode || '', city: f.city || '', gender });
         if (!uploadUrl) setProfile((prev) => ({ ...prev, ...(type === 'pan' ? { panNumber: SAMPLE_IDS.pan } : { aadhaarNumber: SAMPLE_IDS.aadhaar }) }));
       });
       track('ocr_scan', { step: activeStep, lang: selectedLanguage, meta: { type, ok: true, ownFile: Boolean(uploadUrl) } });
@@ -2453,6 +2574,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       priorTurns: recentTurns(),
       customerId: getCustomerId(),
       autoWelcome: false,
+      industry,
       onEvent: handleAgentEvent,
       onSpeaking: setSpeakingState,
     });
@@ -3031,7 +3153,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         : applicantAge < 18 || applicantAge > 65 ? [{ id: 'field-dob', msg: 'This demo product covers ages 18 to 65.' }] : []),
       ...(!profile.gender ? [{ id: 'field-gender', msg: 'Choose your gender.' }] : []),
       ...(!profile.annualIncome ? [{ id: 'field-annual-income', msg: 'Enter your annual income.' }] : []),
-      ...(profile.isSmoker === null ? [{ id: 'field-smoking', msg: 'Say whether you use tobacco.' }] : []),
+      ...(industry !== 'lending' && profile.isSmoker === null ? [{ id: 'field-smoking', msg: 'Say whether you use tobacco.' }] : []),
       ...(!profile.city.trim() ? [{ id: 'input-city', msg: 'Enter your city.' }] : []),
       ...(!/^\d{6}$/.test(profile.pincode.trim()) ? [{ id: 'input-pincode', msg: 'Enter your 6-digit PIN code.' }] : []),
       ...pendingApprovals
@@ -3052,11 +3174,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       ...pendingApprovals
         .filter((a) => a.key === 'nominee')
         .map((a) => ({ id: 'nomination-section', msg: `Confirm or undo what the agent entered: ${a.label} = ${approvalSummary(a.key)}.` })),
-      ...(!nomination.primaryName.trim() ? [{ id: 'nomination-section', msg: 'Name your primary nominee.' }] : []),
-      ...(nomineeDob.error ? [{ id: 'input-nominee-dob', msg: nomineeDob.error }] : []),
+      // A loan's co-applicant/next-of-kin is optional (unlike an insurance policy's nominee), so lending
+      // never requires a name or a 100%-share total here; anything the customer does fill in still validates.
+      ...(industry !== 'lending' && !nomination.primaryName.trim() ? [{ id: 'nomination-section', msg: 'Name your primary nominee.' }] : []),
+      ...((industry !== 'lending' || nomination.primaryDob.trim()) && nomineeDob.error ? [{ id: 'input-nominee-dob', msg: nomineeDob.error }] : []),
       ...(nomination.hasSecondaryNominee && !nomination.secondaryName.trim() ? [{ id: 'nomination-section', msg: 'Name the second nominee.' }] : []),
       ...(nomination.hasSecondaryNominee && nomination.additionalNominees.some((n) => !n.name.trim()) ? [{ id: 'nomination-section', msg: 'Name every additional nominee.' }] : []),
-      ...(nomineeTotalShare !== 100 ? [{ id: 'nomination-section', msg: `Nominee shares add up to ${nomineeTotalShare}%; they must total 100%.` }] : []),
+      ...(industry !== 'lending' && nomineeTotalShare !== 100 ? [{ id: 'nomination-section', msg: `Nominee shares add up to ${nomineeTotalShare}%; they must total 100%.` }] : []),
       ...(anyMinorNominee && !nomination.appointeeName.trim() ? [{ id: 'nomination-section', msg: 'A nominee under 18 needs an adult appointee.' }] : []),
     ],
     4: [...(!underwriting.section45Consent ? [{ id: 'field-section-45', msg: 'Tick the Section 45 declaration.' }] : [])],
@@ -3346,112 +3470,149 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <span className="size-1.5 rounded-full bg-[#DA291C]" />
               <span>CoverPilot by Velox AI</span>
             </div>
-            <div className="flex items-center gap-0.5 bg-[#0f172a] p-0.5 rounded-full" data-testid="industry-switcher">
-              {([['insurance', 'Insurance'], ['lending', 'Lending']] as const).map(([i, label]) => (
+            {homeStep === 1 && (
+              <>
+                <div className="text-center">
+                  <h1 className="text-xl font-bold text-[#111827]">Which would you like to explore?</h1>
+                  <p className="text-sm text-slate-500">One voice assistant, two demo products. You can switch any time from here.</p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-3xl" data-testid="industry-tiles">
+                  <button
+                    id="industry-tile-insurance"
+                    onClick={() => {
+                      setIndustry('insurance');
+                      setBaseSumAssured('1.5cr');
+                      setHomeStep(2);
+                    }}
+                    className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-slate-200 hover:border-[#DA291C] bg-white p-5 shadow-sm transition-colors"
+                  >
+                    <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Insurance</div>
+                    <div className="text-base font-bold text-[#0f172a]">Life insurance policy</div>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Apply for a term life policy, or have Integrity Guardian review a proposed policy against IRDAI rules and your application.
+                    </p>
+                    <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">Explore insurance →</span>
+                  </button>
+                  <button
+                    id="industry-tile-lending"
+                    onClick={() => {
+                      setIndustry('lending');
+                      // The loan-amount tier (baseSumAssured) is reused from the insurance cover tiers
+                      // (see loanApplicationFacts()) and otherwise keeps whatever the insurance flow left
+                      // it at. Its '1.5cr' default (₹7,50,000) would mismatch the lending sample
+                      // documents' fixed ₹5,00,000 loan amount on every fresh session, so pin it to the
+                      // matching tier here, before any application work has started.
+                      setBaseSumAssured('1cr');
+                      setHomeStep(2);
+                    }}
+                    className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-slate-200 hover:border-[#DA291C] bg-white p-5 shadow-sm transition-colors"
+                  >
+                    <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Lending</div>
+                    <div className="text-base font-bold text-[#0f172a]">Personal loan</div>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Apply for a personal loan, or have Integrity Guardian review a proposed loan agreement against your application.
+                    </p>
+                    <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">Explore lending →</span>
+                  </button>
+                </div>
+              </>
+            )}
+
+            {homeStep === 2 && (
+              <>
                 <button
-                  key={i}
-                  onClick={() => {
-                    setIndustry(i);
-                    // The loan-amount tier (baseSumAssured) is reused from the insurance cover tiers
-                    // (see loanApplicationFacts()) and otherwise keeps whatever the insurance flow left
-                    // it at. Its '1.5cr' default (₹7,50,000) would mismatch the lending sample
-                    // documents' fixed ₹5,00,000 loan amount on every fresh session, so pin it to the
-                    // matching tier on each toggle, before any application work has started.
-                    setBaseSumAssured(i === 'lending' ? '1cr' : '1.5cr');
-                  }}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all ${
-                    industry === i ? 'bg-white text-[#0f172a]' : 'text-white/70 hover:text-white'
-                  }`}
+                  onClick={() => setHomeStep(1)}
+                  className="text-xs font-semibold text-slate-500 hover:text-[#0f172a] self-start sm:self-center"
                 >
-                  {label}
+                  ← Change industry ({industry === 'lending' ? 'Lending' : 'Insurance'})
                 </button>
-              ))}
-            </div>
-            <div className="text-center">
-              <h1 className="text-xl font-bold text-[#111827]">What would you like to do?</h1>
-              <p className="text-sm text-slate-500">One voice assistant, two ways to help. Demo product, not a real {industry === 'lending' ? 'lender' : 'insurer'}.</p>
-              <p className="mt-1 text-xs font-semibold text-slate-500" data-testid="hackathon-tag">
-                {industry === 'lending' ? wording('buildTag').replace('fictional insurer', 'fictional lender') : wording('buildTag')}
-              </p>
-            </div>
-            {pendingResume && (
-              <div className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 flex flex-wrap items-center gap-2">
-                <span>
-                  You have a saved proposal <strong className="font-mono">{pendingResume.id}</strong> (step {pendingResume.step}).
-                </span>
+                <div className="text-center">
+                  <h1 className="text-xl font-bold text-[#111827]">What would you like to do?</h1>
+                  <p className="text-sm text-slate-500">One voice assistant, two ways to help. Demo product, not a real {industry === 'lending' ? 'lender' : 'insurer'}.</p>
+                  <p className="mt-1 text-xs font-semibold text-slate-500" data-testid="hackathon-tag">
+                    {industry === 'lending' ? wording('buildTag').replace('fictional insurer', 'fictional lender') : wording('buildTag')}
+                  </p>
+                </div>
+                {pendingResume && (
+                  <div className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 flex flex-wrap items-center gap-2">
+                    <span>
+                      You have a saved proposal <strong className="font-mono">{pendingResume.id}</strong> (step {pendingResume.step}).
+                    </span>
+                    <button
+                      onClick={async () => {
+                        if (await applyDraft(pendingResume.id)) {
+                          setMode('cobrowse');
+                          setEntry('done');
+                        }
+                      }}
+                      className="px-3 py-1 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white font-semibold"
+                    >
+                      Resume it
+                    </button>
+                  </div>
+                )}
                 <button
-                  onClick={async () => {
-                    if (await applyDraft(pendingResume.id)) {
+                  id="entry-resume-other"
+                  onClick={() => {
+                    setResumeError('');
+                    setRemoteError('');
+                    setSavedProposals(readIndex());
+                    setShowResumePanel(true);
+                  }}
+                  className="text-xs font-semibold text-[#DA291C] underline"
+                >
+                  Resume a saved proposal (on this or another device)
+                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-3xl">
+                  <button
+                    id="entry-new-policy"
+                    onClick={() => {
                       setMode('cobrowse');
                       setEntry('done');
-                    }
-                  }}
-                  className="px-3 py-1 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white font-semibold"
-                >
-                  Resume it
-                </button>
-              </div>
+                    }}
+                    className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-slate-200 hover:border-[#DA291C] bg-white p-5 shadow-sm transition-colors"
+                  >
+                    <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Co-browsing agent</div>
+                    <div className="text-base font-bold text-[#0f172a]">{industry === 'lending' ? 'Apply for a loan' : 'Start a new policy'}</div>
+                    <p className="mt-1 text-sm text-slate-600">
+                      The voice assistant explains each question and fills your application with you, step by step. You only click where a declaration, signature or payment is yours to make.
+                    </p>
+                    <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">Co-browse my application →</span>
+                  </button>
+                  <button
+                    id="entry-review-policy"
+                    onClick={() => {
+                      setMode('guardian');
+                      setEntry('done');
+                      // The transcript opens with the Guardian's own introduction, not the co-browsing agent's.
+                      setChatMessages([
+                        {
+                          sender: 'agent',
+                          role: 'guardian',
+                          text: industry === 'lending'
+                            ? 'Integrity Guardian: independent review of your proposed loan agreement. I read the document, check it against your application and the rules, and answer every question with a page reference. I never change your application. Load a loan agreement and press Run Integrity Guardian, or connect the live voice session to ask me directly.'
+                            : 'Integrity Guardian: independent review of your proposed policy. I read the document, check it against your application and the rules, and answer every question with a page reference. I never change your application. Load a policy and press Run Integrity Guardian, or connect the live voice session to ask me directly.',
+                          time: 'Just now',
+                        },
+                      ]);
+                    }}
+                    className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-transparent bg-[#0f172a] hover:bg-[#1e293b] p-5 shadow-sm transition-colors"
+                  >
+                    <div className="text-[11px] font-bold uppercase tracking-wide text-white">Independent reviewer · Integrity Guardian</div>
+                    <div className="text-base font-bold text-white">{industry === 'lending' ? 'Review my loan agreement' : 'Review a policy'}</div>
+                    <p className="mt-1 text-sm text-slate-300">
+                      Review a proposed {industry === 'lending' ? 'loan agreement' : 'policy'} (this demo uses sample documents). Integrity Guardian explains it section by section, checks it against your application and the rules, and answers every question with page references.
+                    </p>
+                    <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">{industry === 'lending' ? 'Review my loan agreement →' : 'Review my policy →'}</span>
+                  </button>
+                </div>
+                <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-4 text-center text-xs text-slate-500">
+                  <div className="font-semibold text-slate-700">{wording('runtimeTitle')}</div>
+                  {runtimeStrip()}
+                  <div className="mt-1 text-slate-600">Review → Resolve → Regenerate → Review again</div>
+                </div>
+              </>
             )}
-            <button
-              id="entry-resume-other"
-              onClick={() => {
-                setResumeError('');
-                setRemoteError('');
-                setSavedProposals(readIndex());
-                setShowResumePanel(true);
-              }}
-              className="text-xs font-semibold text-[#DA291C] underline"
-            >
-              Resume a saved proposal (on this or another device)
-            </button>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-3xl">
-              <button
-                id="entry-new-policy"
-                onClick={() => {
-                  setMode('cobrowse');
-                  setEntry('done');
-                }}
-                className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-slate-200 hover:border-[#DA291C] bg-white p-5 shadow-sm transition-colors"
-              >
-                <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Co-browsing agent</div>
-                <div className="text-base font-bold text-[#0f172a]">{industry === 'lending' ? 'Apply for a loan' : 'Start a new policy'}</div>
-                <p className="mt-1 text-sm text-slate-600">
-                  The voice assistant explains each question and fills your application with you, step by step. You only click where a declaration, signature or payment is yours to make.
-                </p>
-                <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">Co-browse my application →</span>
-              </button>
-              <button
-                id="entry-review-policy"
-                onClick={() => {
-                  setMode('guardian');
-                  setEntry('done');
-                  // The transcript opens with the Guardian's own introduction, not the co-browsing agent's.
-                  setChatMessages([
-                    {
-                      sender: 'agent',
-                      role: 'guardian',
-                      text: industry === 'lending'
-                        ? 'Integrity Guardian: independent review of your proposed loan agreement. I read the document, check it against your application and the rules, and answer every question with a page reference. I never change your application. Load a loan agreement and press Run Integrity Guardian, or connect the live voice session to ask me directly.'
-                        : 'Integrity Guardian: independent review of your proposed policy. I read the document, check it against your application and the rules, and answer every question with a page reference. I never change your application. Load a policy and press Run Integrity Guardian, or connect the live voice session to ask me directly.',
-                      time: 'Just now',
-                    },
-                  ]);
-                }}
-                className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-transparent bg-[#0f172a] hover:bg-[#1e293b] p-5 shadow-sm transition-colors"
-              >
-                <div className="text-[11px] font-bold uppercase tracking-wide text-white">Independent reviewer · Integrity Guardian</div>
-                <div className="text-base font-bold text-white">{industry === 'lending' ? 'Review my loan agreement' : 'Review a policy'}</div>
-                <p className="mt-1 text-sm text-slate-300">
-                  Review a proposed {industry === 'lending' ? 'loan agreement' : 'policy'} (this demo uses sample documents). Integrity Guardian explains it section by section, checks it against your application and the rules, and answers every question with page references.
-                </p>
-                <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">{industry === 'lending' ? 'Review my loan agreement →' : 'Review my policy →'}</span>
-              </button>
-            </div>
-            <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-4 text-center text-xs text-slate-500">
-              <div className="font-semibold text-slate-700">{wording('runtimeTitle')}</div>
-              {runtimeStrip()}
-              <div className="mt-1 text-slate-600">Review → Resolve → Regenerate → Review again</div>
-            </div>
           </div>
         </div>
       )}
@@ -3464,11 +3625,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             <img src="/brand/velox-coverpilot-mark.png" alt="CoverPilot by Velox AI" width={44} height={44} className="h-11 w-auto rounded-lg shadow-sm" />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-x-2">
-                <span className="text-lg font-bold tracking-tight text-[#111827]">NexaSure</span>
+                <span className="text-lg font-bold tracking-tight text-[#111827]">{industry === 'lending' ? 'Lendara' : 'NexaSure'}</span>
                 <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-red-50 text-[#DA291C] border border-red-200">
-                  Life Flexi Shield</span>
+                  {industry === 'lending' ? 'Personal Loan' : 'Life Flexi Shield'}</span>
               </div>
-              <p className="text-[11px] text-slate-500 truncate max-w-[36rem]">AI-first digital insurance company · Demo product, not a real insurer</p>
+              <p className="text-[11px] text-slate-500 truncate max-w-[36rem]">{industry === 'lending' ? 'AI-first digital lending company · Demo product, not a real lender' : 'AI-first digital insurance company · Demo product, not a real insurer'}</p>
             </div>
           </div>
 
@@ -3818,7 +3979,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         {(
           [
             ['cobrowse', '1. Co-browse your application'],
-            ['guardian', '2. Integrity Guardian: review your proposed policy'],
+            ['guardian', industry === 'lending' ? '2. Integrity Guardian: review your loan agreement' : '2. Integrity Guardian: review your proposed policy'],
           ] as const
         ).map(([m, label]) => (
           <button
@@ -3888,7 +4049,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 activeStep > 3 ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : activeStep === 3 ? 'bg-[#DA291C] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
               }`}>
                 {activeStep > 3 ? '✓' : '3'}</span>
-              <span>3. Beneficiary & MWPA Trust</span>
+              <span>3. {industry === 'lending' ? 'Co-Applicant & Nominee' : 'Beneficiary & MWPA Trust'}</span>
             </button>
 
             <span className="text-slate-600">→</span>
@@ -3906,7 +4067,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 activeStep > 4 ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : activeStep === 4 ? 'bg-[#DA291C] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
               }`}>
                 {activeStep > 4 ? '✓' : '4'}</span>
-              <span>4. Underwriting & Declarations</span>
+              <span>4. {industry === 'lending' ? 'Income & Employment' : 'Underwriting & Declarations'}</span>
             </button>
 
             <span className="text-slate-600">→</span>
@@ -3924,7 +4085,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 activeStep === 5 ? 'bg-[#DA291C] text-white' : 'bg-slate-100 text-slate-400 border border-slate-200'
               }`}>
                 5</span>
-              <span>5. Policy Schedule & Terms</span>
+              <span>5. {industry === 'lending' ? 'Loan Schedule & Terms' : 'Policy Schedule & Terms'}</span>
             </button>
 
           </div>
@@ -4423,7 +4584,33 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     Gross income before taxes as per Form 16 / ITR</span>
                 </div>
 
-                {/* 5. Tobacco / Smoking Status */}
+                {/* 4b. Employer Name (auto-filled by Salary Slip OCR, alongside Annual Income) */}
+                <div
+                  id="field-employer-name"
+                  onClick={() => handleFieldClickOrFocus('field-employer-name')}
+                  className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
+                    spotlightedElementId === 'input-employer-name' ? 'co-browse-spotlight' : 'border-transparent hover:border-slate-200 hover:bg-slate-50/50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-slate-700 font-semibold">Employer Name</label>
+                    <span className="text-[11px] text-[#DA291C] font-bold"> Auto-guidance</span>
+                  </div>
+                  <input
+                    id="input-employer-name"
+                    type="text"
+                    value={profile.employerName}
+                    onFocus={() => handleFieldClickOrFocus('field-employer-name')}
+                    onChange={(e) => setProfile(prev => ({ ...prev, employerName: e.target.value }))}
+                    placeholder="e.g. Infosys Ltd"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-900 font-medium focus:outline-none focus:border-[#DA291C] focus:ring-2 focus:ring-red-100"
+                  />
+                  <span className="text-[11px] text-slate-500 mt-1 block">
+                    Filled from your salary slip when scanned above.</span>
+                </div>
+
+                {/* 5. Tobacco / Smoking Status: an insurance underwriting question, not asked for a loan */}
+                {industry !== 'lending' && (
                 <div
                   id="field-smoking"
                   onClick={() => handleFieldClickOrFocus('field-smoking')}
@@ -4484,8 +4671,34 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <span className="text-[11px] text-slate-400 mt-1 block">
                     No tobacco consumption in last 12 months</span>
                 </div>
+                )}
 
-                {/* 6. City & Pincode */}
+                {/* 6. Complete Address (auto-filled by Aadhaar/PAN OCR) */}
+                <div
+                  id="field-address"
+                  onClick={() => handleFieldClickOrFocus('field-address')}
+                  className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
+                    spotlightedElementId === 'input-address' ? 'co-browse-spotlight' : 'border-transparent hover:border-slate-200 hover:bg-slate-50/50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-slate-700 font-semibold">Complete Address</label>
+                    <span className="text-[11px] text-[#DA291C] font-bold"> Auto-guidance</span>
+                  </div>
+                  <input
+                    id="input-address"
+                    type="text"
+                    value={profile.address}
+                    onFocus={() => handleFieldClickOrFocus('field-address')}
+                    onChange={(e) => setProfile(prev => ({ ...prev, address: e.target.value }))}
+                    placeholder="e.g. Flat 4B, Shivaji Housing Society, FC Road"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-900 font-medium focus:outline-none focus:border-[#DA291C] focus:ring-2 focus:ring-red-100"
+                  />
+                  <span className="text-[11px] text-slate-500 mt-1 block">
+                    Filled from your Aadhaar or PAN card when scanned above.</span>
+                </div>
+
+                {/* 7. City & Pincode */}
                 <div
                   id="field-city"
                   onClick={() => handleFieldClickOrFocus('field-city')}
@@ -4557,6 +4770,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     fromSample={idFromSample.aadhaar}
                     onChange={(v) => {
                       setIdFromSample((p) => ({ ...p, aadhaar: false }));
+                      setAadhaarOtp({ stage: 'idle', sentCode: '', typed: '', consent: false });
                       setProfile((p) => ({ ...p, aadhaarNumber: v }));
                     }}
                   />
@@ -4570,6 +4784,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     fromSample={idFromSample.pan}
                     onChange={(v) => {
                       setIdFromSample((p) => ({ ...p, pan: false }));
+                      setCibilCheck({ stage: 'idle', score: null });
                       setProfile((p) => ({ ...p, panNumber: v }));
                     }}
                   />
@@ -4586,6 +4801,92 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 </div>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 shrink-0">
                   Masked from OmniCB Agent</span>
+              </div>
+
+              {/* Aadhaar OTP e-KYC and PAN/CIBIL check: optional, text-only verification, alongside the document-scan path above */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div id="field-aadhaar-otp" className="p-3 rounded-xl border border-slate-200 bg-white text-xs space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-800">Aadhaar e-KYC (OTP)</span>
+                    {aadhaarOtp.stage === 'verified' && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">✓ Verified</span>
+                    )}
+                  </div>
+                  {aadhaarOtp.stage !== 'verified' && (
+                    <>
+                      <label className="flex items-start gap-2 text-[11px] text-slate-600">
+                        <input
+                          type="checkbox"
+                          checked={aadhaarOtp.consent}
+                          onChange={(e) => setAadhaarOtp((p) => ({ ...p, consent: e.target.checked }))}
+                          className="mt-0.5 size-3.5 rounded text-[#DA291C] border-slate-300"
+                        />
+                        <span>I consent to Aadhaar-based e-KYC to verify my identity and fetch my name, date of birth and address from UIDAI.</span>
+                      </label>
+                      {aadhaarOtp.stage === 'idle' && (
+                        <button
+                          type="button"
+                          disabled={!/^\d{12}$/.test(profile.aadhaarNumber) || !aadhaarOtp.consent}
+                          onClick={sendAadhaarOtp}
+                          className="px-3 py-1.5 rounded-lg bg-[#0f172a] hover:bg-[#1e293b] disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold text-[11px]"
+                        >
+                          Send OTP
+                        </button>
+                      )}
+                      {aadhaarOtp.stage === 'sent' && (
+                        <div className="space-y-1.5">
+                          <p className="text-[11px] text-amber-700 font-semibold">Demo OTP: {aadhaarOtp.sentCode} (no real SMS is sent)</p>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              placeholder="6-digit OTP"
+                              value={aadhaarOtp.typed}
+                              onChange={(e) => setAadhaarOtp((p) => ({ ...p, typed: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+                              className="w-28 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold tracking-widest tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              disabled={aadhaarOtp.typed.length !== 6}
+                              onClick={verifyAadhaarOtp}
+                              className="px-3 py-1.5 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold text-[11px]"
+                            >
+                              Verify
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  {aadhaarOtp.stage === 'verified' && (
+                    <p className="text-[11px] text-slate-500">Name, date of birth and address were fetched from UIDAI and filled above where blank.</p>
+                  )}
+                </div>
+
+                <div id="field-cibil-check" className="p-3 rounded-xl border border-slate-200 bg-white text-xs space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-800">Credit score check (PAN)</span>
+                    {cibilCheck.stage === 'done' && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                        {cibilCheck.score} · Excellent</span>
+                    )}
+                  </div>
+                  {cibilCheck.stage !== 'done' ? (
+                    <>
+                      <p className="text-[11px] text-slate-500">A soft inquiry using your PAN. It does not affect your credit score and is not visible to other lenders.</p>
+                      <button
+                        type="button"
+                        disabled={!/^[A-Z]{5}\d{4}[A-Z]$/.test(profile.panNumber) || cibilCheck.stage === 'checking'}
+                        onClick={checkCibilScore}
+                        className="px-3 py-1.5 rounded-lg bg-[#0f172a] hover:bg-[#1e293b] disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold text-[11px]"
+                      >
+                        {cibilCheck.stage === 'checking' ? 'Checking…' : 'Check CIBIL Score'}
+                      </button>
+                    </>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">Soft inquiry only — this check does not affect your CIBIL score.</p>
+                  )}
+                </div>
               </div>
 
               <div className="flex justify-end pt-1.5 border-t border-slate-100">
@@ -4614,19 +4915,26 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <div className="nx-card p-4">
                 <div className="pb-3 border-b border-slate-100 mb-4 flex items-center justify-between">
                   <div>
-                    <h2 className="text-base font-bold text-[#111827]">Step 2.1: Base Life Protection Cover</h2>
-                    <p className="text-xs text-slate-500">Guaranteed tax-free lump sum payout to family under Section 10(10D)</p>
+                    <h2 className="text-base font-bold text-[#111827]">{industry === 'lending' ? 'Step 2.1: Loan Amount' : 'Step 2.1: Base Life Protection Cover'}</h2>
+                    <p className="text-xs text-slate-500">{industry === 'lending' ? 'Choose how much you would like to borrow' : 'Guaranteed tax-free lump sum payout to family under Section 10(10D)'}</p>
                   </div>
                   <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">
-                    30-Year Rate Guarantee</span>
+                    {industry === 'lending' ? 'Fixed Interest Rate' : '30-Year Rate Guarantee'}</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                  {[
-                    { id: '1cr', title: '₹1.00 Crore', sub: 'Essential Family Protection', rate: 790 },
-                    { id: '1.5cr', title: '₹1.50 Crore', sub: 'Recommended for Income > 15L', rate: 1050, badge: 'Recommended' },
-                    { id: '2cr', title: '₹2.00 Crore', sub: 'High Net Worth Security', rate: 1380 },
-                  ].map((tier) => (
+                  {(industry === 'lending'
+                    ? [
+                        { id: '1cr', title: '₹5,00,000', sub: 'Standard eligibility', rate: 790 },
+                        { id: '1.5cr', title: '₹7,50,000', sub: 'Recommended for income > 15L', rate: 1050, badge: 'Recommended' },
+                        { id: '2cr', title: '₹10,00,000', sub: 'Priority approval tier', rate: 1380 },
+                      ]
+                    : [
+                        { id: '1cr', title: '₹1.00 Crore', sub: 'Essential Family Protection', rate: 790 },
+                        { id: '1.5cr', title: '₹1.50 Crore', sub: 'Recommended for Income > 15L', rate: 1050, badge: 'Recommended' },
+                        { id: '2cr', title: '₹2.00 Crore', sub: 'High Net Worth Security', rate: 1380 },
+                      ]
+                  ).map((tier) => (
                     <div
                       key={tier.id}
                       id={`cover-tier-${tier.id}`}
@@ -4662,7 +4970,10 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 </div>
               </div>
 
-              {/* Add-on Riders (Clicking auto-plays guidance) */}
+              {/* Add-on Riders (Clicking auto-plays guidance): insurance keeps the full cafeteria of riders and
+                  tier ladders; lending gets a single, simple protection product further down instead (and only
+                  below the Rs 10L loan-amount tier), rather than the same wide range of options. */}
+              {industry !== 'lending' && (
               <div className="nx-card p-4">
                 <div className="pb-3 border-b border-slate-100 mb-4 flex items-center justify-between">
                   <div>
@@ -4937,6 +5248,56 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   </div>
                 </div>
               </div>
+              )}
+
+              {/* Lending: one simple, optional protection product instead of a rider cafeteria — and only
+                  below the Rs 10,00,000 loan-amount tier (matches the Rs 2cr tier id reused for lending). */}
+              {industry === 'lending' && (
+                baseSumAssured === '2cr' ? (
+                  <div className="nx-card p-4 text-xs text-slate-500">
+                    Personal Loan Protection is available for loan amounts under ₹10,00,000. Choose a lower loan amount in Step 2.1 to add it.
+                  </div>
+                ) : (
+                  <div className="nx-card p-4">
+                    <div className="pb-3 border-b border-slate-100 mb-4">
+                      <h2 className="text-base font-bold text-[#111827] flex items-center gap-2">
+                        <span>Step 2.2: Personal Loan Protection</span>
+                        <span className="text-xs font-semibold px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-700">Optional</span>
+                      </h2>
+                      <p className="text-xs text-slate-500">One simple cover, not a menu of products. Click to add or remove.</p>
+                    </div>
+                    <div
+                      id="card-waiver-premium"
+                      onClick={() => {
+                        setSelectedRiders(prev => ({ ...prev, waiverOfPremium: !prev.waiverOfPremium }));
+                        triggerFieldGuidance('card-waiver-premium');
+                      }}
+                      className={`p-4 rounded-xl border transition-all cursor-pointer relative max-w-md ${
+                        spotlightedElementId === 'card-waiver-premium'
+                          ? 'co-browse-spotlight shadow-sm'
+                          : selectedRiders.waiverOfPremium
+                          ? 'border-[#0f172a] bg-slate-50'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      {selectedRiders.waiverOfPremium && (
+                        <span className="absolute top-3.5 right-3.5 size-5 rounded-full bg-[#0f172a] text-white flex items-center justify-center text-xs font-bold">
+                          ✓</span>
+                      )}
+                      <div className="flex items-baseline justify-between mb-1 pr-6">
+                        <h3 className="text-sm font-bold text-[#111827]">Loan EMI Protection</h3>
+                        <span className="text-xs tabular-nums font-bold text-[#DA291C] whitespace-nowrap shrink-0">+₹42/mo</span>
+                      </div>
+                      <p className="text-xs text-slate-600 leading-relaxed mb-2.5">
+                        If you suffer permanent disability, your remaining EMIs for the rest of the loan tenure are 100% waived; the loan stays in good standing.
+                      </p>
+                      <div className="text-[11px] font-medium text-slate-500">
+                        Purely optional — not a condition of this loan. You are free to choose any insurer, or none.
+                      </div>
+                    </div>
+                  </div>
+                )
+              )}
 
               <label
                 id="card-no-riders"
@@ -4956,7 +5317,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   }}
                   className="size-4 rounded text-[#0f172a] border-slate-300"
                 />
-                <span className="text-slate-700">I do not want any riders (base cover only)</span>
+                <span className="text-slate-700">{industry === 'lending' ? 'I do not want any add-ons (loan amount only)' : 'I do not want any riders (base cover only)'}</span>
               </label>
 
               <div className="flex justify-between items-center pt-2">
@@ -4972,7 +5333,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   }}
                   className="px-6 py-3 rounded-xl bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
                 >
-                  <span>Continue to Step 3: Beneficiary & MWPA Trust</span>
+                  <span>Continue to Step 3: {industry === 'lending' ? 'Co-Applicant & Nominee' : 'Beneficiary & MWPA Trust'}</span>
                   <span>→</span>
                 </button>
               </div>
@@ -4986,22 +5347,54 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <div className="pb-3 border-b border-slate-100 flex items-center justify-between">
                 <div>
                   <h2 className="text-base font-bold text-[#111827] flex items-center gap-2">
-                    <span>Step 3: Beneficiary Nomination & Statutory MWPA Trust</span>
+                    <span>{industry === 'lending' ? 'Step 3: Co-Applicant & Nominee Details' : 'Step 3: Beneficiary Nomination & Statutory MWPA Trust'}</span>
+                    {industry !== 'lending' && (
                     <span className="text-xs font-semibold px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-700">
                       IRDAI Section 39</span>
+                    )}
                   </h2>
-                  <p className="text-xs text-slate-500">Designate legal beneficiaries and protect claim proceeds under Married Women's Property Act</p>
+                  <p className="text-xs text-slate-500">{industry === 'lending' ? 'Add a co-applicant or next of kin for this loan application' : "Designate legal beneficiaries and protect claim proceeds under Married Women's Property Act"}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => triggerFieldGuidance('nomination-section')}
                   className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-[#DA291C] border border-red-200 transition-colors flex items-center gap-1"
                 >
-                  <span>Hear Nomination Advice</span>
+                  <span>{industry === 'lending' ? 'Hear Co-Applicant Advice' : 'Hear Nomination Advice'}</span>
                 </button>
               </div>
 
-              {/* Meta Muse Wonder AI Recommendation Card */}
+              {industry === 'lending' && (
+                <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-800">Do you want to add a co-applicant or nominee for this loan?</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setWantsCoApplicant(false)}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all ${
+                        !wantsCoApplicant ? 'border-[#0f172a] bg-[#0f172a] text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
+                      }`}
+                    >
+                      {!wantsCoApplicant ? '✓ ' : ''}No
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWantsCoApplicant(true)}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all ${
+                        wantsCoApplicant ? 'border-[#0f172a] bg-[#0f172a] text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
+                      }`}
+                    >
+                      {wantsCoApplicant ? '✓ ' : ''}Yes
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(industry !== 'lending' || wantsCoApplicant) && (
+              <>
+              {/* Meta Muse Wonder AI Recommendation Card: the MWPA trust mechanism is a life-insurance-only
+                  claim-protection concept, so it stays out of the lending flow entirely rather than being relabeled */}
+              {industry !== 'lending' && (
               <div className="p-4 rounded-2xl bg-red-50/70 border border-red-200 text-slate-800 flex flex-col gap-3">
                 <div className="flex items-start justify-between">
                   <div className="flex items-center gap-2">
@@ -5068,13 +5461,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   </button>
                 </div>
               </div>
+              )}
 
               {/* Primary Nominee Form */}
               <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-                    <span className="size-2 rounded-full bg-[#DA291C]" />
-                    <span>Primary Nominee (Direct Claimant)</span>
+                    {industry !== 'lending' && <span className="size-2 rounded-full bg-[#DA291C]" />}
+                    <span>{industry === 'lending' ? 'Co-Applicant / Next of Kin (optional)' : 'Primary Nominee (Direct Claimant)'}</span>
                   </h3>
                   <span className="text-[11px] tabular-nums text-slate-500 font-bold">Share: {nomination.primaryShare}%</span>
                 </div>
@@ -5144,7 +5538,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       onChange={(e) => setNomination(prev => ({ ...prev, hasSecondaryNominee: e.target.checked }))}
                       className="size-4 rounded text-[#DA291C] focus:ring-[#DA291C]"
                     />
-                    <span className="text-xs font-bold text-slate-900">Add Contingent / Minor Nominee (IRDAI Section 39)</span>
+                    <span className="text-xs font-bold text-slate-900">{industry === 'lending' ? 'Add a second co-applicant or nominee' : 'Add Contingent / Minor Nominee (IRDAI Section 39)'}</span>
                   </label>
                   {nomination.hasSecondaryNominee && (
                     <span className="text-[11px] tabular-nums text-slate-500 font-bold">Share: {nomination.secondaryShare}%</span>
@@ -5351,13 +5745,15 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 </div>
               </div>
             )}
+              </>
+              )}
 
               <div className="flex justify-between items-center pt-2 border-t border-slate-100">
                 <button
                   onClick={() => setActiveStep(2)}
                   className="px-5 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-semibold text-xs hover:bg-slate-50"
                 >
-                  ← Back to Step 2: Benefit Ladders
+                  ← Back to Step 2: {industry === 'lending' ? 'Loan Amount' : 'Benefit Ladders'}
                 </button>
                 <button
                   onClick={() => {
@@ -5365,7 +5761,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   }}
                   className="px-6 py-3 rounded-full bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
                 >
-                  <span>Continue to Step 4: Medical Disclosures</span>
+                  <span>Continue to Step 4: {industry === 'lending' ? 'Income & Employment' : 'Medical Disclosures'}</span>
                   <span>→</span>
                 </button>
               </div>
@@ -5377,15 +5773,15 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             <div className="nx-card p-4 flex flex-col gap-5">
               <div className="pb-3 border-b border-slate-100 flex items-center justify-between">
                 <div>
-                  <h2 className="text-base font-bold text-[#111827]">Step 4: Medical & Underwriting Disclosures</h2>
-                  <p className="text-xs text-slate-500">Statutory health declarations required under Section 45 of Insurance Act 1938</p>
-                  <p className="text-[11px] text-slate-500 mt-1">This assistant explains the form, not your health. For any medical question, please speak to your doctor. Underwriting decides medical acceptance.</p>
+                  <h2 className="text-base font-bold text-[#111827]">{industry === 'lending' ? 'Step 4: Income & Employment Declarations' : 'Step 4: Medical & Underwriting Disclosures'}</h2>
+                  <p className="text-xs text-slate-500">{industry === 'lending' ? 'Confirm your income and employment details for this loan application' : 'Statutory health declarations required under Section 45 of Insurance Act 1938'}</p>
+                  <p className="text-[11px] text-slate-500 mt-1">{industry === 'lending' ? 'This assistant explains the form, not your finances. The lender decides loan approval.' : 'This assistant explains the form, not your health. For any medical question, please speak to your doctor. Underwriting decides medical acceptance.'}</p>
                 </div>
                 <button
                   onClick={() => triggerFieldGuidance('field-section-45')}
                   className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-[#DA291C] border border-red-200 transition-colors flex items-center gap-1"
                 >
-                  <span>Why declare health history?</span>
+                  <span>{industry === 'lending' ? 'Why declare this?' : 'Why declare health history?'}</span>
                 </button>
               </div>
 
@@ -5400,8 +5796,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     className="mt-0.5 size-4 rounded text-[#DA291C] border-slate-300 focus:ring-[#DA291C]"
                   />
                   <div className="text-slate-700">
-                    <span className="font-bold text-[#111827] block mb-0.5">Family Cardiac & Chronic Disease History</span>
-                    <span>Father, mother, or siblings diagnosed with heart attack, coronary bypass surgery, or stroke before age 60.</span>
+                    <span className="font-bold text-[#111827] block mb-0.5">{industry === 'lending' ? 'Existing Loans & Credit Obligations' : 'Family Cardiac & Chronic Disease History'}</span>
+                    <span>{industry === 'lending' ? 'I have other active loans, credit cards, or EMIs with any other bank or NBFC.' : 'Father, mother, or siblings diagnosed with heart attack, coronary bypass surgery, or stroke before age 60.'}</span>
                   </div>
                 </label>
 
@@ -5414,8 +5810,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     className="mt-0.5 size-4 rounded text-[#DA291C] border-slate-300 focus:ring-[#DA291C]"
                   />
                   <div className="text-slate-700">
-                    <span className="font-bold text-[#111827] block mb-0.5">Prior Hospitalization or Major Surgery</span>
-                    <span>Any inpatient medical treatment or specialized medication lasting longer than 48 hours in the past 5 years.</span>
+                    <span className="font-bold text-[#111827] block mb-0.5">{industry === 'lending' ? 'Recent Change in Employment' : 'Prior Hospitalization or Major Surgery'}</span>
+                    <span>{industry === 'lending' ? 'I have changed jobs, employer, or primary source of income in the past 12 months.' : 'Any inpatient medical treatment or specialized medication lasting longer than 48 hours in the past 5 years.'}</span>
                   </div>
                 </label>
 
@@ -5439,10 +5835,10 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   />
                   <div className="text-slate-700">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-[#111827] block mb-0.5">Section 45 Statutory Declaration & Claim Guarantee</span>
+                      <span className="font-bold text-[#111827] block mb-0.5">{industry === 'lending' ? 'Income & Employment Declaration' : 'Section 45 Statutory Declaration & Claim Guarantee'}</span>
                       <span className="text-[11px] text-[#DA291C] font-bold"> Auto-guidance</span>
                     </div>
-                    <span>I declare that all health disclosures are authentic. After 3 continuous policy years, Section 45 protects against claim rejection.</span>
+                    <span>{industry === 'lending' ? 'I declare that all income and employment details provided above and in my application are accurate.' : 'I declare that all health disclosures are authentic. After 3 continuous policy years, Section 45 protects against claim rejection.'}</span>
                   </div>
                 </label>
 
@@ -5453,7 +5849,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   onClick={() => setActiveStep(3)}
                   className="px-5 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-semibold text-xs hover:bg-slate-50"
                 >
-                  ← Back to Step 3: Beneficiary & MWPA
+                  ← Back to Step 3: {industry === 'lending' ? 'Co-Applicant & Nominee' : 'Beneficiary & MWPA'}
                 </button>
                 <button
                   onClick={() => {
@@ -5461,7 +5857,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   }}
                   className="px-6 py-3 rounded-full bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-2"
                 >
-                  <span>Review & Issue Policy (Step 5)</span>
+                  <span>{industry === 'lending' ? 'Review & Confirm Loan (Step 5)' : 'Review & Issue Policy (Step 5)'}</span>
                   <span>→</span>
                 </button>
               </div>
@@ -5473,8 +5869,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             <div className="nx-card p-4 flex flex-col gap-5">
               <div className="pb-3 border-b border-slate-100 flex items-center justify-between">
                 <div>
-                  <h2 className="text-base font-bold text-[#111827]">Step 5: Policy Schedule, Terms & Instant Issuance</h2>
-                  <p className="text-xs text-slate-500">Review your final coverage schedule, beneficiary details & statutory terms</p>
+                  <h2 className="text-base font-bold text-[#111827]">{industry === 'lending' ? 'Step 5: Loan Schedule, Terms & Disbursal' : 'Step 5: Policy Schedule, Terms & Instant Issuance'}</h2>
+                  <p className="text-xs text-slate-500">{industry === 'lending' ? 'Review your final loan schedule, nominee details & terms' : 'Review your final coverage schedule, beneficiary details & statutory terms'}</p>
                 </div>
                 <span
                   className={`text-xs font-semibold px-2.5 py-1 rounded-lg border ${
@@ -5491,11 +5887,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 <ul className="flex flex-col gap-1">
                   {[
                     { label: 'Applicant profile complete, matches your documents', issues: stepIssues[1].map((i) => i.msg) },
-                    { label: 'Cover and riders chosen', issues: stepIssues[2].map((i) => i.msg) },
+                    { label: industry === 'lending' ? 'Loan amount and add-ons chosen' : 'Cover and riders chosen', issues: stepIssues[2].map((i) => i.msg) },
                     { label: 'Nominees valid (shares total 100%, any minor has an appointee)', issues: stepIssues[3].map((i) => i.msg) },
-                    { label: 'Health and Section 45 declarations made by you', issues: stepIssues[4].map((i) => i.msg) },
-                    { label: 'You signed the proposal (demo e-sign)', issues: esignValid ? [] : ['Not signed yet.'] },
-                    { label: 'First premium paid (demo payment)', issues: paymentValid ? [] : ['Not paid yet.'] },
+                    { label: industry === 'lending' ? 'Income and employment declarations made by you' : 'Health and Section 45 declarations made by you', issues: stepIssues[4].map((i) => i.msg) },
+                    { label: industry === 'lending' ? 'You signed the loan agreement (demo e-sign)' : 'You signed the proposal (demo e-sign)', issues: esignValid ? [] : ['Not signed yet.'] },
+                    { label: industry === 'lending' ? 'First EMI paid (demo payment)' : 'First premium paid (demo payment)', issues: paymentValid ? [] : ['Not paid yet.'] },
                   ].map((c) => (
                     <li key={c.label} className="flex items-start gap-2">
                       <span className={c.issues.length ? 'text-amber-600' : 'text-emerald-600'}>{c.issues.length ? '!' : '✓'}</span>
@@ -5510,14 +5906,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 </ul>
                 <p className="mt-1.5 text-[11px] text-slate-500">Nothing here is decided for you: you make the declarations, sign and pay.</p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <button onClick={downloadDraftSummary} className="px-3 py-1 rounded-lg bg-white border border-slate-300 font-semibold">
-                    Download proposed policy (draft)
-                  </button>
-                  {/* loadGuardianDoc('draft') only knows how to build an insurance proposal PDF
-                      (buildDraftSummaryPdf/draftSummary()), so this button stays insurance-only,
-                      same as GuardianView's canUseDraft above — there is no lending equivalent of
-                      "your own proposed loan draft" to review yet. */}
+                  {/* downloadDraftSummary/buildDraftSummaryPdf only knows how to build an insurance proposal PDF, so
+                      both this button and "Review it with Integrity Guardian" stay insurance-only (same as
+                      GuardianView's canUseDraft above) — there is no lending equivalent of a proposed loan draft yet. */}
                   {industry !== 'lending' && (
+                    <>
+                    <button onClick={downloadDraftSummary} className="px-3 py-1 rounded-lg bg-white border border-slate-300 font-semibold">
+                      Download proposed policy (draft)
+                    </button>
                     <button
                       onClick={async () => {
                         setMode('guardian');
@@ -5527,14 +5923,15 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     >
                       Review it with Integrity Guardian
                     </button>
+                    <span className="text-[11px] text-slate-500">A proposed policy generated from your application, not an issued policy and not proof of insurance.</span>
+                    </>
                   )}
-                  <span className="text-[11px] text-slate-500">A proposed policy generated from your application, not an issued policy and not proof of insurance.</span>
                 </div>
               </div>
 
               <div className="p-5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs text-slate-700">
                 <div className="flex justify-between pb-2 border-b border-slate-200">
-                  <span className="text-slate-500">Policyholder Name:</span>
+                  <span className="text-slate-500">{industry === 'lending' ? 'Applicant Name:' : 'Policyholder Name:'}</span>
                   <span className="font-bold text-slate-900">{profile.fullName || 'Ramesh Shankar Thorat'}</span>
                 </div>
                 <div className="flex justify-between pb-2 border-b border-slate-200">
@@ -5542,9 +5939,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <span className="font-bold text-slate-900">{profile.dob || '14/05/1994'}</span>
                 </div>
                 <div className="flex justify-between pb-2 border-b border-slate-200">
-                  <span className="text-slate-500">Base Life Protection Cover:</span>
+                  <span className="text-slate-500">{industry === 'lending' ? 'Loan Amount:' : 'Base Life Protection Cover:'}</span>
                   <span className="font-bold text-slate-900">
-                    {baseSumAssured === '1cr' ? '₹1.00 Crore' : baseSumAssured === '1.5cr' ? '₹1.50 Crore' : '₹2.00 Crore'}</span>
+                    {industry === 'lending'
+                      ? (baseSumAssured === '1cr' ? '₹5,00,000' : baseSumAssured === '1.5cr' ? '₹7,50,000' : '₹10,00,000')
+                      : (baseSumAssured === '1cr' ? '₹1.00 Crore' : baseSumAssured === '1.5cr' ? '₹1.50 Crore' : '₹2.00 Crore')}</span>
                 </div>
                 {selectedRiders.criticalIllness && (
                   <div className="flex justify-between text-[#DA291C] font-medium pb-2 border-b border-slate-200">
@@ -5565,14 +5964,18 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   </div>
                 )}
                 <div className="flex justify-between text-slate-700 pb-2 border-b border-slate-200">
-                  <span className="text-slate-500">Designated Nominee & Trust:</span>
+                  <span className="text-slate-500">{industry === 'lending' ? 'Nominee / Next of Kin:' : 'Designated Nominee & Trust:'}</span>
                   <span className="font-bold text-slate-900">
-                    {nomination.primaryName ? nomineeSummary : `Priya Ramesh Thorat (${nomination.primaryRelation}, ${nomination.primaryShare}%)`}
+                    {nomination.primaryName
+                      ? nomineeSummary
+                      : industry === 'lending'
+                      ? 'None'
+                      : `Priya Ramesh Thorat (${nomination.primaryRelation}, ${nomination.primaryShare}%)`}
                     {nomination.mwpaTrustEnabled ? ' • MWPA Trust Shield Active' : ''}</span>
                 </div>
 
                 <div className="border-t border-slate-300 pt-3 flex justify-between items-baseline text-sm font-bold text-slate-900">
-                  <span>Total Monthly Premium (no GST on life cover):</span>
+                  <span>{industry === 'lending' ? 'Total Monthly EMI:' : 'Total Monthly Premium (no GST on life cover):'}</span>
                   <span className="text-xl font-bold text-[#DA291C] tabular-nums">₹{totalMonthlyPayable}/mo</span>
                 </div>
               </div>
@@ -5583,13 +5986,15 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     ✓
                   </div>
                   <div>
-                    <h3 className="text-base font-bold text-emerald-950">NexaSure Policy Issued Successfully!</h3>
+                    <h3 className="text-base font-bold text-emerald-950">{industry === 'lending' ? 'Loan Approved Successfully!' : 'NexaSure Policy Issued Successfully!'}</h3>
                     <p className="text-xs tabular-nums text-emerald-800 mt-1">
-                      Policy Certificate ID: <strong className="text-slate-900 font-bold">{proposalId}</strong>
+                      {industry === 'lending' ? 'Loan Reference ID' : 'Policy Certificate ID'}: <strong className="text-slate-900 font-bold">{proposalId}</strong>
                     </p>
                   </div>
                   <p className="text-xs text-slate-600 max-w-md">
-                    Your lifelong rate of ₹{totalMonthlyPayable}/month is locked. Official policy certificate dispatched to your registered email.
+                    {industry === 'lending'
+                      ? `Your EMI of ₹${totalMonthlyPayable}/month is confirmed. Official loan agreement dispatched to your registered email.`
+                      : `Your lifelong rate of ₹${totalMonthlyPayable}/month is locked. Official policy certificate dispatched to your registered email.`}
                   </p>
                   {policyCard.status === 'ready' && policyCard.dataUrl ? (
                     <div className="w-full max-w-md flex flex-col items-center gap-2">
@@ -5625,7 +6030,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 {/* 1. E-sign the proposal */}
                 <div id="card-esign" className={`p-4 rounded-xl border space-y-3 ${esignValid ? 'border-emerald-300 bg-emerald-50/50' : 'border-slate-200 bg-white'}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-slate-900">1. E-sign your proposal {esignValid ? '✓' : ''}</h3>
+                    <h3 className="text-sm font-bold text-slate-900">1. E-sign your {industry === 'lending' ? 'loan agreement' : 'proposal'} {esignValid ? '✓' : ''}</h3>
                     <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800">Demo e-sign: simulated OTP, not legally binding</span>
                   </div>
                   {esignValid ? (
@@ -5676,7 +6081,9 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       {esign.signedAt && <p className="text-xs font-semibold text-amber-700">Your details changed after you signed, so please sign again.</p>}
                       <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
                         <input type="checkbox" checked={esign.consent} onChange={(e) => setEsign((s2) => ({ ...s2, consent: e.target.checked, error: null }))} className="mt-0.5 size-4 rounded text-[#0f172a]" />
-                        <span>I declare that the information in this proposal is true and complete, and I understand that wrong or hidden facts can let the insurer reject a claim (Insurance Act section 45). I agree to sign electronically.</span>
+                        <span>{industry === 'lending'
+                          ? 'I declare that the information in this loan agreement is true and complete, and I understand that wrong or hidden facts can lead to the lender recalling the loan. I agree to sign electronically.'
+                          : 'I declare that the information in this proposal is true and complete, and I understand that wrong or hidden facts can let the insurer reject a claim (Insurance Act section 45). I agree to sign electronically.'}</span>
                       </label>
                       <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
                         <div>
@@ -5702,7 +6109,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 {/* 2. Pay the first premium */}
                 <div id="card-payment" className={`p-4 rounded-xl border space-y-3 ${paymentValid ? 'border-emerald-300 bg-emerald-50/50' : 'border-slate-200 bg-white'} ${esignValid ? '' : 'opacity-60'}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-slate-900">2. Pay your first premium {paymentValid ? '✓' : ''}</h3>
+                    <h3 className="text-sm font-bold text-slate-900">2. Pay your first {industry === 'lending' ? 'EMI' : 'premium'} {paymentValid ? '✓' : ''}</h3>
                     <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800">Demo checkout: no real money is taken</span>
                   </div>
                   {paymentValid ? (
@@ -5727,7 +6134,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         ))}
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-3">
-                        <span className="text-xs text-slate-600">First month's premium: <strong className="text-slate-900 tabular-nums">₹{totalMonthlyPayable}</strong>. Your cover starts once the first premium is received.</span>
+                        <span className="text-xs text-slate-600">{industry === 'lending' ? (
+                          <>First EMI: <strong className="text-slate-900 tabular-nums">₹{totalMonthlyPayable}</strong>. Your loan is disbursed once the first EMI is set up.</>
+                        ) : (
+                          <>First month's premium: <strong className="text-slate-900 tabular-nums">₹{totalMonthlyPayable}</strong>. Your cover starts once the first premium is received.</>
+                        )}</span>
                         <button
                           type="button"
                           disabled={!esignValid || payment.status === 'processing'}
@@ -5748,12 +6159,12 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       onClick={() => setActiveStep(4)}
                       className="px-5 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-semibold text-xs hover:bg-slate-50"
                     >
-                      ← Back to Step 4: Medical
+                      ← Back to Step 4: {industry === 'lending' ? 'Income & Employment' : 'Medical'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setShowTermsDrawer(true)}
-                      className="px-4 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-300 font-bold text-xs flex items-center gap-1.5 transition-all"
+                      className="px-4 py-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-[#0f172a] border border-red-300 font-bold text-xs flex items-center gap-1.5 transition-all"
                       title="Review all statutory Terms & Conditions before binding"
                     >
                       <span>Review Terms (T&C)</span>
@@ -5773,7 +6184,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     title={!esignValid || !paymentValid ? 'Sign the proposal and pay the first premium first' : undefined}
                     className="px-7 py-3.5 rounded-xl bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs uppercase tracking-wider shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    Confirm & Lock Policy (₹{totalMonthlyPayable}/mo)
+                    {industry === 'lending' ? `Confirm & Disburse Loan (₹${totalMonthlyPayable}/mo EMI)` : `Confirm & Lock Policy (₹${totalMonthlyPayable}/mo)`}
                   </button>
                 </div>
                 </>
@@ -5803,14 +6214,18 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 <span className="font-bold text-sm text-[#111827]">Monthly Payable:</span>
                 <span className="text-2xl font-bold text-[#0f172a] tabular-nums">₹{totalMonthlyPayable}</span>
               </span>
+              {industry !== 'lending' && (
               <span className="text-[11px] text-emerald-700">
                 est. tax saving <span className="font-bold tabular-nums">₹{annualTaxSavings}</span>/yr
               </span>
+              )}
             </div>
             {showPremiumDetail && (<>
             <div className="space-y-2 text-xs tabular-nums text-slate-600 mt-2 pt-2 border-t border-slate-100">
               <div className="flex justify-between">
-                <span>Base Cover ({baseSumAssured === '1cr' ? '₹1 Cr' : baseSumAssured === '1.5cr' ? '₹1.5 Cr' : '₹2 Cr'}):</span>
+                <span>{industry === 'lending'
+                  ? `Loan Amount (${baseSumAssured === '1cr' ? '₹5L' : baseSumAssured === '1.5cr' ? '₹7.5L' : '₹10L'}):`
+                  : `Base Cover (${baseSumAssured === '1cr' ? '₹1 Cr' : baseSumAssured === '1.5cr' ? '₹1.5 Cr' : '₹2 Cr'}):`}</span>
                 <span className="text-slate-900 font-semibold">₹{monthlyBase}</span>
               </div>
 
@@ -6869,9 +7284,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         <div className="w-full flex items-center justify-between gap-3">
           <span
             className="truncate text-slate-400/80"
-            title="NexaSure is a fictional AI-first digital insurance company created for a hackathon demo. NexaSure Flexi Shield is a sample term life product, not a registered insurance plan, and nothing here is an offer of insurance. Insurance is the subject matter of solicitation."
+            title={industry === 'lending'
+              ? 'Lendara is a fictional AI-first digital lending company created for a hackathon demo. Lendara Personal Loan is a sample unsecured loan product, not a registered lending plan, and nothing here is an offer of credit.'
+              : 'NexaSure is a fictional AI-first digital insurance company created for a hackathon demo. NexaSure Flexi Shield is a sample term life product, not a registered insurance plan, and nothing here is an offer of insurance. Insurance is the subject matter of solicitation.'}
           >
-            NexaSure · AI-first digital insurance company · Demo product, not a real insurer or offer · Insurance is the subject matter of solicitation
+            {industry === 'lending'
+              ? 'Lendara · AI-first digital lending company · Demo product, not a real lender or offer'
+              : 'NexaSure · AI-first digital insurance company · Demo product, not a real insurer or offer · Insurance is the subject matter of solicitation'}
           </span>
           <span className="shrink-0 text-slate-400">Powered by {wording('providerName')}</span>
         </div>

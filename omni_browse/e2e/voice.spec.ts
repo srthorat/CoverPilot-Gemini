@@ -46,6 +46,7 @@ test('VOICE-01 Spoken words reach the agent and fill the form with nobody typing
     });
     test.skip(heard < 0.01, `Chromium did not play the fake audio file as a microphone here (peak level ${heard.toFixed(4)}), so there is nothing to speak`);
 
+    await page.getByRole('button', { name: /Explore insurance/ }).click();
     await page.getByRole('button', { name: /Start a new policy/ }).click();
     await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
     await expect(page.getByText(/Live session connected/)).toBeVisible({ timeout: 60_000 });

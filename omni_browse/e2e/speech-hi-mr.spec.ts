@@ -150,6 +150,7 @@ for (const lang of ['hi', 'mr'] as const) {
         await page.goto(BASE);
         await page.evaluate(() => localStorage.clear());
         await page.goto(BASE);
+        await page.getByRole('button', { name: /Explore insurance/ }).click();
         await page.getByRole('button', { name: /Start a new policy/ }).click();
         await page.getByRole('button', { name: lang === 'hi' ? 'हिंदी' : 'मराठी' }).first().click();
         await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();

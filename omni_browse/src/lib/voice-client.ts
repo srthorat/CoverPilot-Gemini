@@ -136,6 +136,8 @@ export interface VoiceAgentClientOptions {
   customerId?: string | null;
   /** Let the agent speak its welcome as soon as it is ready (default true). */
   autoWelcome?: boolean;
+  /** Which vertical this session is in: insurance (default) or lending/personal-loan. */
+  industry?: 'insurance' | 'lending';
   onEvent: (event: AgentEvent) => void;
   /** Bot audio actually playing or not. */
   onSpeaking?: (speaking: boolean) => void;
@@ -344,6 +346,7 @@ export class VoiceAgentClient {
                   customerId: this.opts.customerId || null,
                   priorTurns: this.opts.priorTurns || [],
                   autoWelcome: this.opts.autoWelcome !== false,
+                  industry: this.opts.industry === 'lending' ? 'lending' : 'insurance',
                 },
               },
             }),

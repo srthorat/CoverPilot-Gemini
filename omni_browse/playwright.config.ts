@@ -12,11 +12,13 @@ const browser = (process.env.BROWSER || 'chromium') as 'chromium' | 'firefox' | 
 // The engine, phone and accessibility checks run the same way: `e2e/crossbrowser.spec.ts` (any BROWSER), `e2e/mobile.spec.ts`
 // (launches its own WebKit and Chromium with phone descriptors) and `e2e/a11y.spec.ts` (axe, Chromium).
 // `e2e/shield.spec.ts` measures the ID privacy shield on the synthetic cards (needs the own-file image; see the spec).
+// `e2e/segments.spec.ts` covers both demo segments (insurance and lending) by typing and clicking only — no
+// live voice session, no live model call — so it runs in this same no-spend group.
 const named = process.argv.join(' ');
 const testMatch = /voice\.spec|rehearsal\.spec|capacity\.spec|language\.spec|language-switch\.spec|speech-hi-mr\.spec/.test(named)
   ? /(voice|rehearsal|capacity|language|language-switch|speech-hi-mr)\.spec\.ts/
-  : /crossbrowser\.spec|mobile\.spec|a11y\.spec|shield\.spec/.test(named)
-  ? /(crossbrowser|mobile|a11y|shield)\.spec\.ts/
+  : /crossbrowser\.spec|mobile\.spec|a11y\.spec|shield\.spec|segments\.spec/.test(named)
+  ? /(crossbrowser|mobile|a11y|shield|segments)\.spec\.ts/
   : /acceptance\.spec\.ts/;
 
 export default defineConfig({

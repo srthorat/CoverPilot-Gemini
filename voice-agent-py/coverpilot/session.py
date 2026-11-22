@@ -76,6 +76,7 @@ class SessionState:
     memory_writer: Any = None  # the session's MemoryWriter, so Forget me can cancel its in-flight work
     llm_model: str = ""  # the model answering now: Muse Spark for the co-browse agent, Muse Spark Open for the Guardian
     role: str = "cobrowse"  # which agent answers: "cobrowse" (fills the application) or "guardian" (reviews the document)
+    industry: str = "insurance"  # which vertical this session is in: "insurance" or "lending"
     policy_chunks: dict[str, Any] = field(default_factory=dict)  # id -> {total, parts} while a document arrives
 
     def set_screenshot(self, data_url: str) -> None:

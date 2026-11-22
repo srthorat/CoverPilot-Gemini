@@ -29,6 +29,7 @@ os.environ.setdefault("LOGURU_DIAGNOSE", "False")
 import asyncio
 import json
 import re
+from pathlib import Path
 
 from loguru import logger
 from pipecat.audio.vad.silero import SileroVADAnalyzer
@@ -131,13 +132,44 @@ KNOWLEDGE_GUARDIAN = KnowledgeBase(
     },
     include_prefix=("guardian-",),  # plus the guardian-* files written only for the reviewer
 )
+# The lending vertical's own retrieval knowledge base, in a separate directory (knowledge-lending/), so a
+# lending session's per-turn retrieval (ScreenStateInjector) and its search_knowledge tool never pull in
+# insurance-only chunks (riders, nomination, Section 45) the way the single insurance KB above would.
+_LENDING_KB_DIR = Path(__file__).resolve().parent / "knowledge-lending"
+KNOWLEDGE_LENDING = KnowledgeBase(_LENDING_KB_DIR, exclude_prefix=("guardian-",))
+KNOWLEDGE_GUARDIAN_LENDING = KnowledgeBase(
+    _LENDING_KB_DIR,
+    include={"loan-terms", "eligibility-kyc"},
+    include_prefix=("guardian-",),
+)
+
+
+def kb_for_session(session: SessionState) -> tuple[KnowledgeBase, KnowledgeBase]:
+    """The (cobrowse, guardian) knowledge bases for this session's industry."""
+    if session.industry == "lending":
+        return KNOWLEDGE_LENDING, KNOWLEDGE_GUARDIAN_LENDING
+    return KNOWLEDGE, KNOWLEDGE_GUARDIAN
+
+
 MEMORY = MemoryStore()
 
 WELCOME = {
-    "en": "Welcome! Your secure live session is connected. I can see your proposal form. Start with your full legal name, or ask me anything.",
-    "hi": "नमस्ते! सुरक्षित लाइव सत्र जुड़ गया है। मैं आपका फॉर्म देख रहा हूँ। कृपया अपना पूरा नाम बताएं, या कोई भी प्रश्न पूछें।",
-    "mr": "नमस्कार! सुरक्षित लाइव्ह सत्र सुरू झाले आहे. मी तुमचा अर्ज पाहत आहे. कृपया तुमचे पूर्ण नाव सांगा किंवा कोणताही प्रश्न विचारा.",
+    "insurance": {
+        "en": "Welcome! Your secure live session is connected. I can see your proposal form. Start with your full legal name, or ask me anything.",
+        "hi": "नमस्ते! सुरक्षित लाइव सत्र जुड़ गया है। मैं आपका फॉर्म देख रहा हूँ। कृपया अपना पूरा नाम बताएं, या कोई भी प्रश्न पूछें।",
+        "mr": "नमस्कार! सुरक्षित लाइव्ह सत्र सुरू झाले आहे. मी तुमचा अर्ज पाहत आहे. कृपया तुमचे पूर्ण नाव सांगा किंवा कोणताही प्रश्न विचारा.",
+    },
+    "lending": {
+        "en": "Welcome! Your secure live session is connected. I can see your loan application form. Start with your full legal name, or ask me anything.",
+        "hi": "नमस्ते! सुरक्षित लाइव सत्र जुड़ गया है। मैं आपका लोन आवेदन फॉर्म देख रहा हूँ। कृपया अपना पूरा नाम बताएं, या कोई भी प्रश्न पूछें।",
+        "mr": "नमस्कार! सुरक्षित लाइव्ह सत्र सुरू झाले आहे. मी तुमचा कर्ज अर्ज पाहत आहे. कृपया तुमचे पूर्ण नाव सांगा किंवा कोणताही प्रश्न विचारा.",
+    },
 }
+
+
+def welcome_text(industry: str, lang: str) -> str:
+    table = WELCOME.get(industry, WELCOME["insurance"])
+    return table.get(lang, table["en"])
 
 
 def build_vertex_processors(settings: Settings, session: SessionState, *, sample_rate_out: int = AUDIO_OUT_RATE):
@@ -149,7 +181,7 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
     LiveService = live_service_class()  # pipecat's service, plus appended messages that carry the screenshot
 
     role = session.role
-    system = build_system_prompt(session.lang, session.accent, settings.vertex_model_live, role, tools=True)
+    system = build_system_prompt(session.lang, session.accent, settings.vertex_model_live, role, tools=True, industry=session.industry)
     tools = tools_for_role(role)
     llm = LiveService(
         credentials_path=settings.google_credentials_path,
@@ -230,7 +262,8 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
 
     # Transcript, usage and language monitor. The tools are the intended way to act, but the Live model sometimes writes
     # the text protocol anyway; such an action goes through the same role and step gate as the tools, then the judge.
-    handlers = VertexToolHandlers(session, kbs={"cobrowse": KNOWLEDGE, "guardian": KNOWLEDGE_GUARDIAN}, on_action=verifier.verify, on_escalate=on_escalate)
+    _kb, _guardian_kb = kb_for_session(session)
+    handlers = VertexToolHandlers(session, kbs={"cobrowse": _kb, "guardian": _guardian_kb}, on_action=verifier.verify, on_escalate=on_escalate)
     actions = ActionMarkerFilter(
         session, strict_language=False, append_text_to_context=False, gate=handlers.gate_text_action, on_action=verifier.verify, on_turn_complete=on_turn_complete, on_escalate=on_escalate
     )
@@ -284,7 +317,7 @@ def build_processors(settings: Settings, session: SessionState, *, sample_rate_i
     else:
         tts = GoogleRestTTSService(api_key=settings.google_tts_api_key, voice=voice, language_code=lang_code, sample_rate=sample_rate_out)
 
-    context = LLMContext([{"role": "system", "content": build_system_prompt(session.lang, session.accent, settings.spark_model)}])
+    context = LLMContext([{"role": "system", "content": build_system_prompt(session.lang, session.accent, settings.spark_model, industry=session.industry)}])
     aggregators = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
@@ -329,7 +362,8 @@ def build_processors(settings: Settings, session: SessionState, *, sample_rate_i
         task.add_done_callback(case_tasks.discard)
 
     actions = ActionMarkerFilter(session, on_action=verifier.verify, on_turn_complete=on_turn_complete, on_escalate=on_escalate)
-    injector = ScreenStateInjector(session, settings, kb=KNOWLEDGE, guardian_kb=KNOWLEDGE_GUARDIAN)
+    _kb, _guardian_kb = kb_for_session(session)
+    injector = ScreenStateInjector(session, settings, kb=_kb, guardian_kb=_guardian_kb)
     ack = AckProcessor(session, settings, downstream=actions)
     return stt, llm, tts, context, aggregators, injector, ack, actions, verifier
 
@@ -377,13 +411,13 @@ def load_customer_memory(session: SessionState, customer_id: str | None) -> dict
     return memory
 
 
-async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None = None, *, lang: str = "en", persona: str = "veena", accent: str = "in", customer_id: str | None = None, auto_welcome: bool = True, tts_provider: str = "google", prior_turns=None):
+async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None = None, *, lang: str = "en", persona: str = "veena", accent: str = "in", customer_id: str | None = None, auto_welcome: bool = True, tts_provider: str = "google", prior_turns=None, industry: str = "insurance"):
     settings = Settings.load()
     if os.getenv("DEBUG_LOOP_WATCHDOG") == "1":
         from coverpilot.loopwatch import start_loop_watchdog
 
         start_loop_watchdog()
-    session = SessionState(lang=lang, persona=persona, accent=accent)
+    session = SessionState(lang=lang, persona=persona, accent=accent, industry=industry)
     session.prior_turns_text = render_prior_turns(prior_turns)
     memory = load_customer_memory(session, customer_id)
     if settings.is_vertex:
@@ -495,7 +529,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
         await apply_role(
             llm,
             role=mode,
-            system_instruction=build_system_prompt(session.lang, session.accent, settings.vertex_model_live, mode, tools=True),
+            system_instruction=build_system_prompt(session.lang, session.accent, settings.vertex_model_live, mode, tools=True, industry=session.industry),
             tools=tools_for_role(mode),
             voice=gemini_voice_for(session.active_persona()),
             language=gemini_language_for(session.lang, session.accent),
@@ -504,6 +538,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
 
     @rtvi.event_handler("on_client_ready")
     async def on_client_ready(rtvi_proc):
+        _kb, _guardian_kb = kb_for_session(session)
         if vertex:
             about = {
                 "provider": "vertex",
@@ -515,8 +550,8 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                 "ttsVoice": gemini_voice_for(session.active_persona()),
                 "turnDetection": "gemini-live-server",
                 "vad": "gemini-live-server",
-                "knowledgeChunks": len(KNOWLEDGE.chunks),
-                "guardianKnowledgeChunks": len(KNOWLEDGE_GUARDIAN.chunks),
+                "knowledgeChunks": len(_kb.chunks),
+                "guardianKnowledgeChunks": len(_guardian_kb.chunks),
                 "memoryFacts": len(memory.get("facts", [])),
             }
         else:
@@ -529,8 +564,8 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                 "ttsVoice": tts.voice,
                 "turnDetection": "pipecat-smart-turn-v3",
                 "vad": "silero",
-                "knowledgeChunks": len(KNOWLEDGE.chunks),
-                "guardianKnowledgeChunks": len(KNOWLEDGE_GUARDIAN.chunks),
+                "knowledgeChunks": len(_kb.chunks),
+                "guardianKnowledgeChunks": len(_guardian_kb.chunks),
                 "memoryFacts": len(memory.get("facts", [])),
             }
         await rtvi_proc.set_bot_ready(about=about)
@@ -542,7 +577,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
             await rtvi_proc.send_server_message({"type": "memory", **memory})
         await rtvi_proc.send_server_message({"type": "agent_role", "role": session.role, "name": AGENT_NAMES[session.role]})
         if auto_welcome:  # the web app may sequence its own greeting first and then ask via "speak"
-            await speak(WELCOME.get(session.lang, WELCOME["en"]), greeting=True)
+            await speak(welcome_text(session.industry, session.lang), greeting=True)
 
     @rtvi.event_handler("on_client_message")
     async def on_client_message(rtvi_proc, msg):
@@ -645,7 +680,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                     session.role = mode
                     session.llm_model = model
                     session.last_kb_chunks = []
-                    new_system = build_system_prompt(session.lang, session.accent, session.llm_model or settings.spark_model, session.role)
+                    new_system = build_system_prompt(session.lang, session.accent, session.llm_model or settings.spark_model, session.role, industry=session.industry)
                     if context.messages and context.messages[0].get("role") == "system":
                         context.messages[0]["content"] = new_system
                     else:
@@ -679,7 +714,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                         await stt.set_language_bias(LANGUAGE_BIAS[session.lang])
                     # Refresh the system prompt immediately so Spark replies in the new language
                     # on this very turn rather than the next one.
-                    new_system = build_system_prompt(session.lang, session.accent, session.llm_model or settings.spark_model, session.role)
+                    new_system = build_system_prompt(session.lang, session.accent, session.llm_model or settings.spark_model, session.role, industry=session.industry)
                     if context.messages and context.messages[0].get("role") == "system":
                         context.messages[0]["content"] = new_system
                     else:
@@ -745,6 +780,7 @@ async def _bot(runner_args: RunnerArguments):
         prior_turns=body.get("priorTurns"),
         # Google only unless the experimental MMS engine is switched on in the server environment (ENABLE_MMS_TTS=1).
         tts_provider="meta-mms" if body.get("ttsProvider") == "meta-mms" and os.getenv("ENABLE_MMS_TTS") == "1" else "google",
+        industry="lending" if body.get("industry") == "lending" else "insurance",
     )
 
 

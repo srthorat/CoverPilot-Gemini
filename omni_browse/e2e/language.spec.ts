@@ -90,6 +90,7 @@ async function runChunk(browser: import('@playwright/test').Browser, scenario: S
     await page.goto(BASE);
     await page.evaluate(() => localStorage.clear());
     await page.goto(BASE);
+    await page.getByRole('button', { name: /Explore insurance/ }).click();
     await page.getByRole('button', { name: /Start a new policy/ }).click();
     if (scenario === 'screen') await page.getByRole('button', { name: lang === 'hi' ? 'हिंदी' : 'मराठी' }).first().click(); // the session starts in this language
     await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();

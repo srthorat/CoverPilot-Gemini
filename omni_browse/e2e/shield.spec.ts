@@ -103,6 +103,7 @@ async function openUpload(page: Page) {
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.goto('/');
+  await page.getByRole('button', { name: /Explore insurance/ }).click();
   await page.getByRole('button', { name: /Start a new policy/ }).click();
   await expect(page.getByLabel('Document type')).toBeVisible({ timeout: 30_000 });
 }

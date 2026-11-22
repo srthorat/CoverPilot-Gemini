@@ -49,8 +49,8 @@ for (const phone of PHONES) {
     };
     try {
       await page.goto('/');
-      await expect(page.getByRole('button', { name: /Start a new policy/ })).toBeVisible();
-      await note('choice screen');
+      await expect(page.getByRole('button', { name: /Explore insurance/ })).toBeVisible();
+      await note('industry choice screen');
       await startNewPolicy(page);
       await note('Step 1');
       // The primary buttons can be reached by scrolling and are inside the screen sideways.
