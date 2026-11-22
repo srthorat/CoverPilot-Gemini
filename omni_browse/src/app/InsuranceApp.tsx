@@ -6669,18 +6669,18 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end transition-opacity">
           <div role="dialog" aria-modal="true" aria-labelledby="terms-drawer-title" className="w-full max-w-2xl bg-white h-full shadow-sm flex flex-col overflow-hidden animate-in slide-in-from-right duration-200">
             {/* Header */}
-            <div className="p-5 border-b border-slate-200 bg-gradient-to-r from-blue-900 via-indigo-900 to-[#0f172a] text-white flex items-center justify-between">
+            <div className="p-5 border-b border-slate-200 bg-[#0f172a] text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="size-9 rounded-xl bg-blue-600/80 flex items-center justify-center text-lg shadow-sm border border-blue-400/30">
+                <div className="size-9 rounded-xl bg-white/10 flex items-center justify-center text-lg shadow-sm border border-white/20">
 
                 </div>
                 <div>
                   <h3 id="terms-drawer-title" className="text-sm font-bold text-white flex items-center gap-2">
                     <span>Statutory Terms & Conditions (T&C)</span>
-                    <span className="text-[11px] tabular-nums px-2 py-0.5 rounded-lg bg-blue-500/30 text-blue-200 border border-blue-400/40">
+                    <span className="text-[11px] tabular-nums px-2 py-0.5 rounded-lg bg-white/10 text-white/80 border border-white/20">
                       Demo product</span>
                   </h3>
-                  <p className="text-[11px] text-blue-200/80">Verbatim legal clauses, exclusions, grace periods, and incontestability rules</p>
+                  <p className="text-[11px] text-white/70">Verbatim legal clauses, exclusions, grace periods, and incontestability rules</p>
                 </div>
               </div>
               <button
