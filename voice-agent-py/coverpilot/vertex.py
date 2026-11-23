@@ -41,7 +41,7 @@ from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 from .asr_corrections import correct as asr_correct
 from .langcheck import expected_reply_language, looks_romanised
 from .logsafe import safe_action, safe_text
-from .prompt import TARGET_ELEMENT_IDS, VERIFIER_SYSTEM_PROMPT
+from .prompt import TARGET_ELEMENT_IDS, build_verifier_prompt
 from .session import GUARDIAN_PERSONA, SessionState
 from .stepgate import drop_blocked_navigation, gate_note, missing_on_step
 
@@ -600,8 +600,9 @@ def policy_chunks(s: SessionState, query: str, hits: list[Any]) -> list[dict[str
     doc = s.policy_doc
     if not doc or not hits:
         return []
+    doc_word = "loan agreement" if s.industry == "lending" else "policy"
     return [
-        {"label": f"Your policy › {c.heading}", "score": round(score, 2), "terms": doc.matched_terms(query, c), "doc": True, "excerpt": c.text[:170]}
+        {"label": f"Your {doc_word} › {c.heading}", "score": round(score, 2), "terms": doc.matched_terms(query, c), "doc": True, "excerpt": c.text[:170]}
         for score, c in hits
     ]
 
@@ -951,9 +952,14 @@ async def apply_role(
         await llm._reconnect()
 
 
-async def vertex_judge(settings: Any, *, user_turns: list[str], screen_state: dict[str, Any], actions: list[Any], timeout_s: float = 30.0) -> tuple[str, dict[str, Any]]:
+async def vertex_judge(
+    settings: Any, *, user_turns: list[str], screen_state: dict[str, Any], actions: list[Any], industry: str = "insurance", timeout_s: float = 30.0
+) -> tuple[str, dict[str, Any]]:
     """The independent verdict on an applied action, on the judge model (a different model from the actor).
-    Returns (raw model text, usage). Same prompt and same contract as the Meta Wonder call."""
+    Returns (raw model text, usage). Same prompt and same contract as the Meta Wonder call.
+
+    industry picks the verifier's own system prompt (build_verifier_prompt): the lending session's agent actions
+    are judged against loan rules and the verdict's spoken-aloud `reason` uses loan words, not insurance ones."""
     from google.genai import types
 
     client = await judge_client(settings)
@@ -965,7 +971,7 @@ async def vertex_judge(settings: Any, *, user_turns: list[str], screen_state: di
     # thinking_budget=0 answers without a thinking pass (about 1.5 s measured); VERTEX_THINKING_BUDGET raises it. The Live
     # session gets no thinking config at all: this project is not allowlisted to customise it and the server closes the session.
     config = types.GenerateContentConfig(
-        system_instruction=VERIFIER_SYSTEM_PROMPT,
+        system_instruction=build_verifier_prompt(industry),
         temperature=0,
         response_mime_type="application/json",
         thinking_config=types.ThinkingConfig(thinking_budget=int(getattr(settings, "vertex_thinking_budget", 0) or 0)),

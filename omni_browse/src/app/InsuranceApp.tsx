@@ -1370,8 +1370,9 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         break;
       case 'user_turn':
         if (ev.kbChunks?.some((c) => c.doc)) {
-          const src = ev.kbChunks.filter((c) => c.doc).map((c) => `${c.label.replace('Your policy › ', '')}: "${(c.excerpt || '').replace(/\s+/g, ' ').slice(0, 110)}…"`).join('  •  ');
-          setChatMessages((prev) => [...prev, { sender: 'agent', role: 'guardian', text: `Looking in your policy: ${src}`, time: stampNow() }]);
+          const docWord = industry === 'lending' ? 'loan agreement' : 'policy';
+          const src = ev.kbChunks.filter((c) => c.doc).map((c) => `${c.label.replace(/^Your (policy|loan agreement) › /, '')}: "${(c.excerpt || '').replace(/\s+/g, ' ').slice(0, 110)}…"`).join('  •  ');
+          setChatMessages((prev) => [...prev, { sender: 'agent', role: 'guardian', text: `Looking in your ${docWord}: ${src}`, time: stampNow() }]);
         }
         setVoiceTranscriptLive('');
         setVoiceTelemetry((t) => ({ ...t, asrTurnMs: ev.asrTurnMs }));
@@ -1463,7 +1464,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       case 'policy_doc_ready':
         setPolicyDoc((p) => (p ? { ...p, status: ev.ok ? 'sent' : 'error', error: ev.ok ? undefined : ev.error } : p));
         if (ev.ok)
-          setChatMessages((prev) => [...prev, { sender: 'agent', text: `Your policy "${ev.name}" is loaded (${ev.pages} pages). Ask me about it and I will tell you which page the answer is on.`, time: stampNow() }]);
+          setChatMessages((prev) => [...prev, { sender: 'agent', text: `Your ${industry === 'lending' ? 'loan agreement' : 'policy'} "${ev.name}" is loaded (${ev.pages} pages). Ask me about it and I will tell you which page the answer is on.`, time: stampNow() }]);
         break;
       case 'usage':
         recordModel(ev.model || voiceTelemetryRef.current.sparkModel || roleLabel('agent'), 'agent', undefined, ev);
@@ -2673,6 +2674,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const idNumbers = (): IdNumbers => ({ aadhaarNumber: profile.aadhaarNumber, panNumber: profile.panNumber, mobileNumber: profile.mobileNumber, fromSample: idFromSample });
   const draftSnapshot = () => ({
     v: 1,
+    industry,
     profile: { ...profile, aadhaarNumber: '', panNumber: '', mobileNumber: '' },
     baseSumAssured,
     selectedRiders,
@@ -2720,6 +2722,9 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const applyDraft = async (id: string): Promise<boolean> => {
     const d = loadDraft<any>(id);
     if (!d || d.v !== 1) return false;
+    // Older saved drafts (before the lending segment existed) have no `industry` field at all: treat those as insurance.
+    setIndustry(d.industry === 'lending' ? 'lending' : 'insurance');
+    setHomeStep(2);
     // Identity numbers are sealed in this browser's copy (a cross-device copy is sealed on arrival, see resumeRemote).
     const ids = await openIds(d.idsSealed);
     setProfile((p) => ({ ...p, ...d.profile, aadhaarNumber: ids?.aadhaarNumber || '', panNumber: ids?.panNumber || '', mobileNumber: ids?.mobileNumber || '' }));
@@ -3309,7 +3314,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     if (introducedModeRef.current !== null && introducedModeRef.current !== mode) {
       const line =
         mode === 'guardian'
-          ? "I'm Integrity Guardian, the independent reviewer. I explain your policy document and flag anything worth querying. I never change your application."
+          ? `I'm Integrity Guardian, the independent reviewer. I explain your ${industry === 'lending' ? 'loan agreement' : 'policy document'} and flag anything worth querying. I never change your application.`
           : 'Back with the co-browsing agent. Tell me what to fill in next.';
       setChatMessages((prev) => [...prev, { sender: 'agent', text: line, time: stampNow() }]);
       speakText(line, selectedLanguage, undefined, { natural: true });
@@ -3470,6 +3475,20 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <span className="size-1.5 rounded-full bg-[#DA291C]" />
               <span>CoverPilot by Velox AI</span>
             </div>
+            {/* Resuming a saved proposal does not need an industry pre-picked: applyDraft() restores the saved
+                industry along with everything else, so this stays reachable before either tile is clicked too. */}
+            <button
+              id="entry-resume-other"
+              onClick={() => {
+                setResumeError('');
+                setRemoteError('');
+                setSavedProposals(readIndex());
+                setShowResumePanel(true);
+              }}
+              className="text-xs font-semibold text-[#DA291C] underline"
+            >
+              Resume a saved proposal (on this or another device)
+            </button>
             {homeStep === 1 && (
               <>
                 <div className="text-center">
@@ -3551,18 +3570,6 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     </button>
                   </div>
                 )}
-                <button
-                  id="entry-resume-other"
-                  onClick={() => {
-                    setResumeError('');
-                    setRemoteError('');
-                    setSavedProposals(readIndex());
-                    setShowResumePanel(true);
-                  }}
-                  className="text-xs font-semibold text-[#DA291C] underline"
-                >
-                  Resume a saved proposal (on this or another device)
-                </button>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-3xl">
                   <button
                     id="entry-new-policy"
@@ -4186,6 +4193,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             // 'draft' branch is not wired for a loan draft summary; it is disabled outright under
             // lending rather than relying on the document-picker's own labels to keep it out of reach.
             <GuardianView
+              industry={industry}
               doc={policyDoc}
               review={guardianReview}
               currentSection={guardianSection}

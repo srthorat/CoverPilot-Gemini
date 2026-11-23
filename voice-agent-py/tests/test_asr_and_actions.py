@@ -98,3 +98,18 @@ def test_prompt_supports_extra_nominees_clause_highlight_and_customer_only_payme
     assert '"clause"?' in prompt and "highlighted" in prompt
     assert "never say that you paid, signed or submitted" in prompt
     assert "additionalNominees" in VERIFIER_SYSTEM_PROMPT
+
+
+def test_verifier_prompt_swaps_by_industry():
+    from coverpilot.prompt import VERIFIER_SYSTEM_PROMPT, build_verifier_prompt
+
+    assert build_verifier_prompt("insurance") is VERIFIER_SYSTEM_PROMPT
+    assert build_verifier_prompt() is VERIFIER_SYSTEM_PROMPT
+
+    lending = build_verifier_prompt("lending")
+    assert "Lendara" in lending and "co-applicant" in lending
+    assert "NexaSure" not in lending
+    # The product rules (not just the guardrail line naming them) must not carry insurance-only terms.
+    rules = lending.split("LOAN RULES:")[1]
+    for term in ("rider", "nominee", "Section 45", "free-look", "premium", "MWPA", "critical illness"):
+        assert term not in rules, f"{term!r} leaked into the lending verifier's rules"

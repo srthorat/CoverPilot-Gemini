@@ -22,6 +22,7 @@ export interface GuardianReviewState {
 }
 
 interface Props {
+  industry: 'insurance' | 'lending';
   doc: GuardianDoc | null;
   review: GuardianReviewState;
   currentSection: number;
@@ -92,6 +93,7 @@ const KIND: Record<GuardianFinding['kind'], { label: string; cls: string }> = {
 };
 
 export function GuardianView(p: Props) {
+  const docWord = p.industry === 'lending' ? 'loan agreement' : 'policy';
   const viewer = useRef<HTMLDivElement | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const goToPage = (n?: number) => {
@@ -116,9 +118,9 @@ export function GuardianView(p: Props) {
     ? null
     : p.doc!.name.startsWith('proposed-policy-draft-')
       ? 'draft'
-      : p.doc!.name === 'sample-policy-with-issues.pdf'
+      : p.doc!.name === 'sample-policy-with-issues.pdf' || p.doc!.name === 'sample-loan-agreement-with-issues.pdf'
         ? 'issues'
-        : p.doc!.name === 'sample-policy.pdf'
+        : p.doc!.name === 'sample-policy.pdf' || p.doc!.name === 'sample-loan-agreement.pdf'
           ? 'sample'
           : 'own';
 
@@ -126,7 +128,7 @@ export function GuardianView(p: Props) {
     <div className="nx-card p-4 flex flex-col gap-3" id="guardian-view">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
         <div>
-          <h2 className="text-base font-bold text-[#111827]">Integrity Guardian: independent review of your proposed policy</h2>
+          <h2 className="text-base font-bold text-[#111827]">Integrity Guardian: independent review of your proposed {docWord}</h2>
           <p className="text-xs text-slate-500">
             It explains what the document says and flags possible issues with page references. It never changes your application and cannot say whether a claim would be paid.
           </p>
@@ -153,22 +155,22 @@ export function GuardianView(p: Props) {
         <button
           disabled={!p.canUseDraft}
           onClick={() => p.onSample('draft')}
-          title={p.canUseDraft ? 'The proposed policy generated from your application' : 'Complete the application first'}
+          title={p.canUseDraft ? `The proposed ${docWord} generated from your application` : 'Complete the application first'}
           className={`px-3 py-1 rounded-full disabled:opacity-50 font-semibold ${docKind === 'draft' ? 'bg-[#0f172a] text-white' : 'bg-white hover:bg-slate-100 border border-slate-300'}`}
         >
-          My proposed policy (draft)
+          My proposed {docWord} (draft)
         </button>
         <button
           onClick={() => p.onSample('issues')}
           className={`px-3 py-1 rounded-full font-semibold ${docKind === 'issues' ? 'bg-[#0f172a] text-white' : 'bg-white hover:bg-slate-100 border border-slate-300'}`}
         >
-          Sample proposed policy (with issues)
+          Sample proposed {docWord} (with issues)
         </button>
         <button
           onClick={() => p.onSample('sample')}
           className={`px-3 py-1 rounded-full font-semibold ${docKind === 'sample' ? 'bg-[#0f172a] text-white' : 'bg-white hover:bg-slate-100 border border-slate-300'}`}
         >
-          Sample policy
+          Sample {docWord}
         </button>
         <input ref={fileInput} type="file" accept="application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) p.onFile(f); }} />
         {p.doc && p.doc.status !== 'reading' && p.doc.status !== 'error' && (
@@ -183,7 +185,7 @@ export function GuardianView(p: Props) {
 
       {!p.doc || p.doc.status === 'reading' || p.doc.status === 'error' ? (
         <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">
-          Pick a sample proposed policy or your draft proposal summary above. Aadhaar, PAN, mobile, email and account numbers in the document are hidden in your browser before the text is used anywhere.
+          Pick a sample proposed {docWord} or your draft {p.industry === 'lending' ? 'loan' : 'proposal'} summary above. Aadhaar, PAN, mobile, email and account numbers in the document are hidden in your browser before the text is used anywhere.
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 min-h-0">

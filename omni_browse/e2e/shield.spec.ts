@@ -86,18 +86,7 @@ async function readIdsVertex(dataUrl: string, type: Card['type'], system: string
   }
 }
 
-/** Longest run of characters of `id` that appears, in order, in one of the strings read from the image. */
-export function leakedRun(id: string, strings: string[]): number {
-  const compact = strings.map((s) => s.toUpperCase().replace(/[^A-Z0-9]/g, ''));
-  let best = 0;
-  for (let i = 0; i < id.length; i++)
-    for (let j = i + best + 1; j <= id.length; j++) {
-      const part = id.slice(i, j);
-      if (compact.some((s) => s.includes(part))) best = part.length;
-      else break;
-    }
-  return best;
-}
+import { leakedRun } from './shield-helpers';
 
 async function openUpload(page: Page) {
   await page.goto('/');

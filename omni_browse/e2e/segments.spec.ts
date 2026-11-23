@@ -118,6 +118,22 @@ for (const seg of SEGMENTS) {
       await expect(page.getByText(seg.reviewIntro).first()).toBeVisible();
       await expect(page.getByRole('button', { name: /Run Integrity Guardian/i })).toHaveCount(0); // not reached without loading a document first
     });
+
+    test(`SEG-${seg.name}-05: the Guardian review PANEL (reached by switching modes mid-application, not the home-screen chooser) is branded for ${seg.name} too`, async ({ page }) => {
+      // GuardianView's own heading and document-picker buttons once hardcoded insurance wording regardless of
+      // industry, so a lending customer who switched to the Guardian tab mid-application (instead of entering
+      // through "Review my loan agreement" on the home screen) saw "review your proposed policy" and a "Sample
+      // proposed policy (with issues)" button, even though the document it actually loaded was the correct one.
+      if (seg.name === 'lending') await startNewLoan(page);
+      else await startNewPolicy(page);
+      await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
+      const docWord = seg.name === 'lending' ? 'loan agreement' : 'policy';
+      // GuardianView's own panel (#guardian-view), not the separate pre-connect sidebar blurb which was already
+      // industry-aware: the panel's heading is the piece that used to stay hardcoded to insurance wording.
+      await expect(page.locator('#guardian-view h2')).toHaveText(`Integrity Guardian: independent review of your proposed ${docWord}`);
+      await expect(page.getByRole('button', { name: `Sample proposed ${docWord} (with issues)` })).toBeVisible();
+      await expect(page.getByRole('button', { name: `Sample ${docWord}`, exact: true })).toBeVisible();
+    });
   });
 }
 
@@ -136,4 +152,33 @@ test('SEG-cross-01: Step 3 validation differs by segment — a loan can skip the
 test('SEG-cross-02: switching segment from the home screen rebrands the pre-connect welcome bubble (no live session)', async ({ page }) => {
   await startNewLoan(page);
   await expect(page.getByText(/Welcome to Lendara! I am OmniCB Agent/)).toBeVisible();
+});
+
+test('SEG-cross-03: a paused lending proposal resumes as lending, not insurance (industry was not in the saved draft)', async ({ page, browser }) => {
+  // draftSnapshot() (saved on Pause) and applyDraft() (restored on Resume) did not carry `industry` at all: a
+  // lending customer's proposal would silently come back branded as an insurance policy after a pause/resume —
+  // on this same browser, and worse, on another device via the NXP- code and key. Also checks that the resume
+  // entry point is reachable before any industry tile is clicked (it used to be nested inside the "what would
+  // you like to do" step, unreachable on a brand-new browser that has no industry choice yet).
+  await startNewLoan(page);
+  await fillLendingStep1(page);
+  await page.waitForTimeout(1500); // the local copy is saved a moment after the last change
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const keyBox = page.getByTestId('vault-key');
+  await expect(keyBox).toBeVisible({ timeout: 60_000 });
+  const id = ((await page.getByTestId('vault-id').innerText()) || '').trim();
+  const key = ((await keyBox.innerText()) || '').trim();
+  await page.getByRole('button', { name: 'I have saved the key' }).click();
+
+  const fresh = await browser.newContext({ viewport: { width: 1512, height: 860 } });
+  const other = await fresh.newPage();
+  await other.goto('/');
+  await expect(other.locator('#entry-resume-other')).toBeVisible(); // reachable before any industry tile is clicked
+  await other.locator('#entry-resume-other').click();
+  await other.getByTestId('vault-resume-id').fill(id);
+  await other.getByTestId('vault-resume-key').fill(key.toLowerCase());
+  await other.getByTestId('vault-resume-button').click();
+  await expect(other.getByRole('heading', { name: /Step [1-5]/ }).first()).toBeVisible({ timeout: 60_000 });
+  await expect(other.locator('header').getByText('Lendara', { exact: true })).toBeVisible();
+  await fresh.close();
 });
