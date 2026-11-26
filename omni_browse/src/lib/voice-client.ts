@@ -13,15 +13,16 @@ import { isHarmlessAudioNote } from './agent-error';
 import { SmallWebRTCTransport } from '@pipecat-ai/small-webrtc-transport';
 import { agentIsBusy, isBusyError, VOICE_BUSY_MESSAGE } from './voice-busy';
 
-// @pipecat-ai/small-webrtc-transport calls getUserMedia({audio: true}) with no explicit constraints
-// (confirmed by reading its bundled dist/index.js -- there is no public option to add any), leaving
-// echo cancellation to whatever the browser defaults to for a bare `audio: true` request. That default
-// is usually on, but reported live (16 Nov 2026) as not reliably enough: the bot's own voice from the
-// speakers got picked back up and misread as the customer talking, cutting replies off mid-word and
-// occasionally looping. This patches the one browser API the SDK calls, so every mic request this app
-// makes explicitly asks for echo cancellation, noise suppression and auto gain, rather than relying on
-// a default that is not under our control. Headphones remain the only complete fix (no acoustic path to
-// cancel in the first place); this narrows how bad it gets on speakers.
+// SmallWebRTCTransport's default media manager is DailyMediaManager (wrapping @daily-co/daily-js), not
+// WavMediaManager -- a prior version of this comment assumed the latter and called the getUserMedia
+// request unconstrained; corrected 26 Nov 2026. Daily's own mic capture happens inside its dynamically
+// loaded call-machine bundle (not inspectable from this repo), so this patches the one thing guaranteed
+// to sit upstream of whatever Daily does: the global navigator.mediaDevices.getUserMedia every media
+// manager must eventually call. Leaving echo cancellation to the browser's bare `audio: true` default
+// was reported live (16 Nov 2026) as not reliable enough: the bot's own voice from the speakers got
+// picked back up and misread as the customer talking, cutting replies off mid-word. Headphones remain
+// the only complete fix (no acoustic path to cancel in the first place); this narrows how bad it gets
+// on speakers.
 let micConstraintsPatched = false;
 function patchMicConstraintsForEchoCancellation() {
   if (micConstraintsPatched || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
@@ -32,7 +33,10 @@ function patchMicConstraintsForEchoCancellation() {
     const requested = constraints.audio === true ? {} : { ...(constraints.audio as MediaTrackConstraints) };
     return original({
       ...constraints,
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...requested },
+      // Ours last and winning: DailyMediaManager (SmallWebRTCTransport's actual default, not the
+      // WavMediaManager this comment used to assume) may pass its own explicit audio constraints:
+      // a caller-supplied echoCancellation must never silently beat the one this patch exists to force.
+      audio: { ...requested, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
   };
 }
@@ -138,6 +142,11 @@ export interface VoiceAgentClientOptions {
   autoWelcome?: boolean;
   /** Which vertical this session is in: insurance (default) or lending/personal-loan. */
   industry?: 'insurance' | 'lending';
+  /** Start with the mic track muted (no audio sent upstream) until setMicMuted(false) is called.
+   * For a connect flow that plays a non-WebRTC host greeting / chime into an already-open mic --
+   * audio Chrome's AEC3 has no reference signal for, confirmed live (16, 25 Nov 2026) as a real
+   * source of the bot's own opening lines getting misheard as a customer interruption. */
+  startMicMuted?: boolean;
   onEvent: (event: AgentEvent) => void;
   /** Bot audio actually playing or not. */
   onSpeaking?: (speaking: boolean) => void;
@@ -175,15 +184,30 @@ export class VoiceAgentClient {
   private turnCounter = 0;
   private speaking = false;
   private connecting = false;
+  private micMuted = false;
+  private botAudioTrack: MediaStreamTrack | null = null;
+  private audioStallTimer: ReturnType<typeof setInterval> | null = null;
+  private lastAudioCurrentTime = -1;
+  private audioStallStrikes = 0;
   lang: 'en' | 'hi' | 'mr';
 
   constructor(opts: VoiceAgentClientOptions) {
     this.opts = opts;
     this.lang = opts.lang;
+    this.micMuted = !!opts.startMicMuted;
   }
 
   get isOpen(): boolean {
     return !!this.client && this.client.connected && this.ready;
+  }
+
+  /** Mute (no audio sent upstream) or unmute the mic track. Safe to call before the underlying
+   * PipecatClient exists yet (e.g. while still connecting): start()'s build() reads the current
+   * micMuted value at the moment it constructs the client, so a call that lands first still takes
+   * effect once connected. */
+  setMicMuted(muted: boolean): void {
+    this.micMuted = muted;
+    this.client?.enableMic(!muted);
   }
 
   setVoice(persona: VoicePersona, accent: EnglishAccent = this.opts.accent) {
@@ -204,13 +228,15 @@ export class VoiceAgentClient {
     const setSpeaking = (on: boolean) => {
       if (this.speaking === on) return;
       this.speaking = on;
+      if (on) this.startAudioStallWatch();
+      else this.stopAudioStallWatch();
       this.opts.onSpeaking?.(on);
       emit({ type: 'state', state: on ? 'speaking' : 'listening' });
     };
 
     const build = () => new PipecatClient({
       transport: new SmallWebRTCTransport({ iceServers, waitForICEGathering: false }),
-      enableMic: true,
+      enableMic: !this.micMuted,
       enableCam: false,
       callbacks: {
         onBotReady: (data: BotReadyData) => {
@@ -389,8 +415,49 @@ export class VoiceAgentClient {
       document.body.appendChild(el);
       this.audioEl = el;
     }
+    this.botAudioTrack = track;
     this.audioEl.srcObject = new MediaStream([track]);
     void this.audioEl.play().catch(() => {});
+  }
+
+  // A live WebRTC remote audio track can silently stall -- stop delivering sound with no error, no
+  // 'ended'/'mute' event, nothing -- while the sender has no idea anything went wrong (reported live,
+  // 26 Nov 2026: the backend's own TTSStoppedFrame/token accounting showed a clean, full-length reply,
+  // but playback audibly stopped seconds in). Root-caused as far as static analysis can go: the track
+  // was attached exactly once (not replaced mid-session) and nothing in this app explicitly pauses it
+  // outside intentional stop()/interrupt() paths. Rather than guess further, detect and recover: while
+  // the backend says the bot is speaking, poll whether the <audio> element's playback position is
+  // actually advancing; if it visibly stalls, force a fresh bind of the same track, which is the known
+  // mitigation for this class of WebRTC playback stall.
+  private startAudioStallWatch() {
+    this.stopAudioStallWatch();
+    this.lastAudioCurrentTime = this.audioEl?.currentTime ?? -1;
+    this.audioStallStrikes = 0;
+    this.audioStallTimer = setInterval(() => {
+      const el = this.audioEl;
+      const track = this.botAudioTrack;
+      if (!el || !track || track.readyState !== 'live') return;
+      if (el.currentTime > this.lastAudioCurrentTime) {
+        this.lastAudioCurrentTime = el.currentTime;
+        this.audioStallStrikes = 0;
+        return;
+      }
+      this.audioStallStrikes += 1;
+      // Two consecutive stalled checks (~2s of no playback progress while the bot should be speaking)
+      // before acting, so normal brief pauses in generation never trigger a needless rebind.
+      if (this.audioStallStrikes < 2) return;
+      this.audioStallStrikes = 0;
+      console.warn('[voice-client] bot audio stalled while speaking; rebinding the remote track');
+      el.srcObject = new MediaStream([track]);
+      void el.play().catch(() => {});
+    }, 1000);
+  }
+
+  private stopAudioStallWatch() {
+    if (this.audioStallTimer !== null) {
+      clearInterval(this.audioStallTimer);
+      this.audioStallTimer = null;
+    }
   }
 
   private send(type: string, data?: Record<string, unknown>) {
@@ -476,6 +543,7 @@ export class VoiceAgentClient {
   stop() {
     this.stopped = true;
     this.ready = false;
+    this.stopAudioStallWatch();
     const client = this.client;
     this.client = null;
     if (client) void client.disconnect().catch(() => {});

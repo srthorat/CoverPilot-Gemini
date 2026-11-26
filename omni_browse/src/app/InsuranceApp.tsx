@@ -414,14 +414,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     devRef.current
       ? source === 'voice' ? `[You • ${roleLabel('asr')}]: "${text}"` : `[You]: "${text}"`
       : `${source === 'voice' ? '' : ''} You: "${text}"`;
-  type ChatMessage = { id?: number; seq?: number; sender: 'user' | 'agent'; role?: 'cobrowse' | 'guardian'; text: string; time: string };
-  const [chatMessages, rawSetChatMessages] = useState<ChatMessage[]>([
-    {
-      sender: 'agent',
-      text: "Welcome to NexaSure! I am OmniCB Agent. When you are ready, click 'Accept and start co-browsing' to begin our secure live voice session.",
-      time: 'Just now',
-    },
-  ]);
+  // spoken: false marks a line that narrates an automated step (connection status, the client-side
+  // redaction/OCR pipeline) rather than something the agent actually said out loud -- distinguished in
+  // the transcript so it never reads as a spoken reply that silently didn't play.
+  type ChatMessage = { id?: number; seq?: number; sender: 'user' | 'agent'; role?: 'cobrowse' | 'guardian'; text: string; time: string; spoken?: boolean };
+  // No seed bubble (removed 26 Nov 2026): it only ever restated the "Accept and start co-browsing" button,
+  // which is already visible and self-explanatory on its own. The transcript now starts empty and gets its
+  // first line from the real spoken greeting once connected.
+  const [chatMessages, rawSetChatMessages] = useState<ChatMessage[]>([]);
   // Every agent line added without a role is stamped with the agent active at that moment, so the transcript labels it right.
   const setChatMessages = useCallback((update: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => {
     rawSetChatMessages((prev) => {
@@ -530,23 +530,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const [entry, setEntry] = useState<'choose' | 'done'>('choose');
   // Which domain the home screen's copy addresses: insurance (the original demo) or lending (banking use case).
   const [industry, setIndustry] = useState<'insurance' | 'lending'>('insurance');
-  // The seed chat bubble is written for the default industry (insurance); rebrand it if the customer
-  // picks lending on the home screen before any real conversation has started. Uses rawSetChatMessages,
-  // not the wrapped setChatMessages: that wrapper stamps a `role` onto any new agent-message object once
-  // modeRef is set, which would satisfy "has a role" after the very first run and permanently block this
-  // effect from ever rebranding the bubble again on a later industry change.
-  useEffect(() => {
-    rawSetChatMessages((prev) =>
-      prev.length === 1 && prev[0].sender === 'agent'
-        ? [{
-            ...prev[0],
-            text: industry === 'lending'
-              ? "Welcome to Lendara! I am OmniCB Agent. When you are ready, click 'Accept and start co-browsing' to begin our secure live voice session."
-              : "Welcome to NexaSure! I am OmniCB Agent. When you are ready, click 'Accept and start co-browsing' to begin our secure live voice session.",
-          }]
-        : prev
-    );
-  }, [industry]);
+  // No seed-bubble rebranding effect needed anymore (removed 26 Nov 2026 alongside the seed bubble itself):
+  // there is nothing left to rebrand.
   // The home screen is two steps: 1 picks the industry (large explained tiles), 2 picks co-browse vs review.
   const [homeStep, setHomeStep] = useState<1 | 2>(1);
   // Two distinct agents on the server: the one that fills the application and the one that reviews a policy.
@@ -807,7 +792,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       focusedFieldId: currentFocusedField,
       checkout: { eSigned: esignValid, paid: paymentValid },
       termsDrawerOpen: showTermsDrawer,
-      termsHighlightedClause: highlightedClause ? TERMS_AND_CONDITIONS_CLAUSES.find((c) => c.id === highlightedClause)?.clauseNumber ?? null : null,
+      termsHighlightedClause: highlightedClause ? ACTIVE_TERMS_CLAUSES.find((c) => c.id === highlightedClause)?.clauseNumber ?? null : null,
       baseSumAssured,
       selectedRiders,
       noRiders: noRiders && !Object.values(selectedRiders).some(Boolean) && !lifeStageEscalator,
@@ -929,24 +914,26 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       // user gesture), and the agent's own welcome follows once it has ended and the WebRTC
       // session is ready. The agent is told not to greet on its own (autoWelcome: false).
       welcomeRef.current = { text: welcomeMsg, lang: selectedLanguage, greetingDone: false, ready: false, spoken: false };
+      // The mic starts muted (no audio sent upstream) and stays muted until this host greeting
+      // finishes: it plays through a plain <audio> element, outside the WebRTC peer connection
+      // Chrome's AEC3 uses as its echo reference, so it is NOT covered by echo cancellation at all.
+      // Confirmed live (16, 25 Nov 2026) as a real source of the bot's opening line getting
+      // misheard as a customer interruption -- muting removes the exposure window outright,
+      // rather than relying on VAD (local or server-side) to correctly ignore the echo.
       speakText((guardianSession ? GUARDIAN_GREETING_TEXT : GREETING_TEXT)[industry][selectedLanguage], selectedLanguage, () => {
         welcomeRef.current.greetingDone = true;
         maybeSpeakAgentWelcome();
+        agentRef.current?.setMicMuted(false);
       });
-      const startError = await startVoiceListening(selectedLanguage);
+      const startError = await startVoiceListening(selectedLanguage, true);
       if (startError) {
         abortConnect(startError);
         return;
       }
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          sender: 'agent',
-          role: modeRef.current,
-          text: `Live session connected: ${welcomeMsg}`,
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        },
-      ]);
+      // No separate "Live session connected" status bubble here (removed 26 Nov 2026): it only ever filled
+      // the brief gap before the agent's own spoken welcome arrived, and once it stopped restating that
+      // welcome's full content (see welcomeMsg below), it added nothing the UI's own connecting-state
+      // change doesn't already show. Applies to both industries -- this function is shared, not branched here.
     } catch (e) {
       console.error('Failed to start the live session:', e);
       abortConnect(`${e instanceof Error ? e.message : String(e)}.`);
@@ -996,10 +983,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     const testMsg =
       modeRef.current === 'guardian'
         ? selectedLanguage === 'hi'
-          ? 'ऑडियो चालू है। मैं Integrity Guardian हूँ, आपकी पॉलिसी की समीक्षा के लिए तैयार हूँ।'
+          ? industry === 'lending'
+            ? 'ऑडियो चालू है। मैं Integrity Guardian हूँ, आपके लोन एग्रीमेंट की समीक्षा के लिए तैयार हूँ।'
+            : 'ऑडियो चालू है। मैं Integrity Guardian हूँ, आपकी पॉलिसी की समीक्षा के लिए तैयार हूँ।'
           : selectedLanguage === 'mr'
-          ? 'ऑडिओ सुरू झाला आहे. मी Integrity Guardian आहे, तुमच्या पॉलिसीच्या पुनरावलोकनासाठी सज्ज आहे.'
-          : 'Voice guidance is now active and unmuted. I am Integrity Guardian, ready to review your policy.'
+          ? industry === 'lending'
+            ? 'ऑडिओ सुरू झाला आहे. मी Integrity Guardian आहे, तुमच्या कर्ज कराराच्या पुनरावलोकनासाठी सज्ज आहे.'
+            : 'ऑडिओ सुरू झाला आहे. मी Integrity Guardian आहे, तुमच्या पॉलिसीच्या पुनरावलोकनासाठी सज्ज आहे.'
+          : `Voice guidance is now active and unmuted. I am Integrity Guardian, ready to review your ${industry === 'lending' ? 'loan agreement' : 'policy'}.`
         : selectedLanguage === 'hi'
         ? "ऑडियो चालू है। मैं आपका OmniCB एजेंट हूँ, आपकी सहायता के लिए तैयार हूँ।"
         : selectedLanguage === 'mr'
@@ -1121,10 +1112,10 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const resolveClauseId = (clause: unknown): string | null => {
     if (clause === undefined || clause === null || clause === '') return null;
     const asText = String(clause);
-    const byId = TERMS_AND_CONDITIONS_CLAUSES.find((c) => c.id === asText);
+    const byId = ACTIVE_TERMS_CLAUSES.find((c) => c.id === asText);
     if (byId) return byId.id;
     const n = parseInt(asText.replace(/\D/g, ''), 10);
-    return TERMS_AND_CONDITIONS_CLAUSES.find((c) => c.clauseNumber === `Clause ${n}`)?.id ?? null;
+    return ACTIVE_TERMS_CLAUSES.find((c) => c.clauseNumber === `Clause ${n}`)?.id ?? null;
   };
 
   // Apply a co-browsing action returned by Muse Spark to the live form.
@@ -1496,7 +1487,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         if (ev.facts?.length)
           setChatMessages((prev) => [
             ...prev,
-            { sender: 'agent', text: devRef.current ? `[Memory] ${ev.facts.length} facts from earlier sessions loaded: ${ev.facts.slice(-3).join(' ')}` : `Welcome back. I remember where we left off${ev.summary ? `: ${ev.summary}` : '.'}`, time: stampNow() },
+            { sender: 'agent', text: devRef.current ? `[Memory] ${ev.facts.length} facts from earlier sessions loaded: ${ev.facts.slice(-3).join(' ')}` : `Welcome back. I remember where we left off${ev.summary ? `: ${ev.summary}` : '.'}`, time: stampNow(), spoken: false },
           ]);
         break;
       case 'memory_updated':
@@ -1592,6 +1583,56 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     },
   };
 
+  // Lending counterpart to POLICY_EVIDENCE_CLAUSES, same keys so selectedEvidenceClause's default
+  // ('clause-42') always resolves regardless of industry. RBI-grounded in place of IRDAI: the foreclosure
+  // rule here matches the one already stated in the voice-agent verifier's LOAN RULES (see vertex.py).
+  const LOAN_EVIDENCE_CLAUSES: Record<string, {
+    title: string;
+    clauseId: string;
+    document: string;
+    page: number;
+    effectiveDate: string;
+    highlightedText: string;
+    summary: string;
+  }> = {
+    'clause-42': {
+      title: 'Clause 4.2: Loan EMI Protection — Permanent Disability EMI Waiver',
+      clauseId: 'Clause 4.2 (EMI Protection Add-on)',
+      document: 'Lendara Personal Loan Agreement (demo product)',
+      page: 7,
+      effectiveDate: 'Lender policy (demo terms)',
+      highlightedText: 'Upon the borrower suffering permanent disability, 100% of the remaining Equated Monthly Instalments (EMIs) for the balance loan tenure shall be waived under the Loan EMI Protection add-on (₹42 a month), and the loan shall be marked fully discharged without further recovery action.',
+      summary: 'If you suffer permanent disability, your remaining EMIs are waived in full and the loan is marked discharged — no further repayment is owed.',
+    },
+    'clause-111': {
+      title: 'Clause 11.1: RBI Fair Practices — No Prepayment Charge on Floating-Rate Loans',
+      clauseId: 'Clause 11.1 (Statutory Protection)',
+      document: 'RBI Fair Practices Code for Lenders & Foreclosure Charges Circular',
+      page: 19,
+      effectiveDate: 'Statutory Law of India (RBI, 2023-24)',
+      highlightedText: 'No bank or NBFC shall levy any pre-payment charge or foreclosure charge on any floating-rate term loan sanctioned to an individual borrower for purposes other than business. A fixed-rate loan may carry a reduced foreclosure charge only within the first year of disbursal, waived from the second year onward.',
+      summary: 'On a floating-rate personal loan, RBI bars any foreclosure or prepayment charge outright. On this fixed-rate loan, a reduced charge applies only in year one, waived from year two.',
+    },
+    'clause-73': {
+      title: 'Clause 7.3: Tax Treatment of Personal Loan Interest (illustrative)',
+      clauseId: 'Clause 7.3 (Tax Certificates)',
+      document: 'Income-tax Act 2025 (illustrative guidance)',
+      page: 12,
+      effectiveDate: 'Financial Year 2024-2025',
+      highlightedText: 'Interest paid on a personal loan used for personal purposes is not deductible under the Income-tax Act 2025. A deduction may apply only where the loan proceeds are demonstrably used for a specified deductible purpose such as house construction or repair (section 24) or as a business expense; the lender does not verify end-use for this product. This is general information, not tax advice.',
+      summary: "Unlike a home loan, this personal loan's EMI interest is not tax-deductible unless you can show the money was used for a specific deductible purpose. Illustrative only, not tax advice.",
+    },
+    'clause-81': {
+      title: 'Clause 8.1: RBI Digital Lending Cooling-Off / Look-Up Period',
+      clauseId: 'Clause 8.1 (Cooling-Off Period)',
+      document: 'RBI Digital Lending Guidelines 2023',
+      page: 4,
+      effectiveDate: 'Active Standard',
+      highlightedText: 'The borrower shall be given a cooling-off / look-up period of at least three (3) days (one day for loans of tenure less than seven days) from loan disbursal, during which the borrower may exit the loan by paying the principal amount and the proportionate annualised percentage rate (APR), without any penalty.',
+      summary: 'You can exit this loan within 3 days of disbursal by repaying just the principal and a proportionate interest amount — no penalty.',
+    },
+  };
+
   const TERMS_AND_CONDITIONS_CLAUSES = [
     {
       id: 'tc-section-45',
@@ -1667,6 +1708,87 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     },
   ];
 
+  // Lending counterpart to TERMS_AND_CONDITIONS_CLAUSES, RBI-grounded in place of IRDAI. Same 8-clause
+  // numbering scheme so clauseNumber-based lookups (e.g. `Clause ${n}`) work unchanged for either industry.
+  const LOAN_TERMS_AND_CONDITIONS_CLAUSES = [
+    {
+      id: 'tc-no-prepayment-penalty',
+      clauseNumber: 'Clause 1',
+      title: 'RBI Fair Practices — No Prepayment Charge on Floating-Rate Loans',
+      category: 'Statutory Protection',
+      irdaiRef: 'RBI Fair Practices Code for Lenders & Foreclosure Charges Circular, 2023-24',
+      summary: 'No foreclosure or prepayment charge applies on a floating-rate personal loan. On this fixed-rate loan, a reduced charge applies only in year one, waived from year two.',
+      fullText: 'No bank or NBFC shall levy any pre-payment charge or foreclosure charge on any floating-rate term loan sanctioned to an individual borrower for purposes other than business. A fixed-rate loan may carry a reduced foreclosure charge only within the first year of disbursal, waived from the second year onward.',
+    },
+    {
+      id: 'tc-penal-charges',
+      clauseNumber: 'Clause 2',
+      title: 'RBI Fair Lending — Reasonable, Non-Compounding Penal Charges',
+      category: 'Payment Safeguards',
+      irdaiRef: 'RBI Circular on Fair Lending Practice — Penal Charges in Loan Accounts, 2023',
+      summary: 'A missed EMI may attract a penal charge, but it must be a reasonable, clearly disclosed flat amount — never compounded as additional interest, and never disguised as a higher interest rate.',
+      fullText: 'Penal charges for a missed or delayed EMI shall be levied on the overdue amount as a reasonable, clearly disclosed flat charge, and shall not be capitalised (added to principal for future interest computation) or compounded. No additional interest component shall be introduced under the guise of a penal charge.',
+    },
+    {
+      id: 'tc-cooling-off',
+      clauseNumber: 'Clause 3',
+      title: 'RBI Digital Lending — Cooling-Off / Look-Up Period',
+      category: 'Consumer Rights',
+      irdaiRef: 'RBI Digital Lending Guidelines, 2023',
+      summary: 'You can exit this loan within 3 days of disbursal (1 day for a loan under 7 days\' tenure) by repaying the principal and a proportionate interest amount only, with no penalty.',
+      fullText: 'The borrower shall be given a cooling-off / look-up period of at least three (3) days (one day for loans of tenure less than seven days) from loan disbursal, during which the borrower may exit the loan by paying the principal amount and the proportionate annualised percentage rate (APR), without any penalty.',
+    },
+    {
+      id: 'tc-key-facts-statement',
+      clauseNumber: 'Clause 4',
+      title: 'Key Facts Statement (KFS) — Standardised Cost Disclosure',
+      category: 'Disclosure',
+      irdaiRef: 'RBI Circular on Key Facts Statement for Loans & Advances, 2024',
+      summary: 'Before you sign, the lender must give you a single-page Key Facts Statement showing the all-in interest rate (APR), every fee, and the full repayment schedule in one standard format.',
+      fullText: 'Regulated entities shall provide the borrower a Key Facts Statement, in the format prescribed, disclosing the Annual Percentage Rate (all-in cost of the loan including interest and all fees), a repayment schedule, and any contingent charges, before the loan agreement is executed.',
+    },
+    {
+      id: 'tc-application-integrity',
+      clauseNumber: 'Clause 5',
+      title: 'Accurate Disclosure & Application Integrity',
+      category: 'Underwriting',
+      irdaiRef: "RBI Fair Practices Code for Lenders — borrower disclosures",
+      summary: 'Disclose your income, existing loans and obligations accurately. The lender verifies what it can, but a knowingly false declaration can be treated as a basis to recall the loan.',
+      fullText: 'All financial and employment information disclosed in the loan application is relied upon by the lender to assess repayment capacity and is subject to verification. A wrong or hidden material fact, if knowingly furnished, may be treated as a misrepresentation entitling the lender to recall the loan, independent of normal collection and recovery procedures.',
+    },
+    {
+      id: 'tc-emi-protection',
+      clauseNumber: 'Clause 6',
+      title: 'Loan EMI Protection — Permanent Disability EMI Waiver',
+      category: 'Add-On Protection',
+      irdaiRef: 'Clause 4.2 Loan EMI Protection Add-on Schedule',
+      summary: 'If you opted for Loan EMI Protection (₹42/month) and suffer permanent disability, your remaining EMIs are waived in full. This is a Lendara demo term, not an RBI rule.',
+      fullText: 'The Loan EMI Protection add-on, where opted, waives 100% of the remaining EMIs for the balance loan tenure upon the borrower suffering permanent disability, and the loan is marked fully discharged. As a Lendara demo term, RBI sets no rule mandating or governing this specific add-on.',
+    },
+    {
+      id: 'tc-grievance-redressal',
+      clauseNumber: 'Clause 7',
+      title: 'Grievance Redressal & RBI Ombudsman (demo figures)',
+      category: 'Grievance Redressal',
+      irdaiRef: 'RBI Integrated Ombudsman Scheme, 2021 (demo response target, not audited)',
+      summary: 'Unresolved complaints can go to the RBI Ombudsman at no cost to you. Lendara targets a 2-hour first response to any digital complaint; this is a demo target, not an audited result.',
+      fullText: "A complaint not resolved by the lender's own grievance redressal mechanism within the stated timeline may be escalated, free of cost, to the Reserve Bank — Integrated Ombudsman Scheme. Lendara's 2-hour first-response target for digital complaints is a demo figure, not an audited service-level result.",
+    },
+    {
+      id: 'tc-default-recovery',
+      clauseNumber: 'Clause 8',
+      title: 'Default, Recovery Conduct & Credit Bureau Reporting',
+      category: 'Loan Continuity',
+      irdaiRef: 'RBI Fair Practices Code — recovery agent conduct and credit information reporting',
+      summary: 'A missed EMI is reported to credit bureaus and may trigger recovery contact, but only at reasonable hours and without harassment, with written notice before any default is reported.',
+      fullText: "Recovery of an overdue amount shall be pursued only through fair means: contact restricted to reasonable hours, no use of intimidation, and written notice to the borrower before a default is reported to a credit information company. Reporting follows RBI's credit information reporting norms and may affect the borrower's credit score.",
+    },
+  ];
+  // Whichever clause set applies to the active industry; every usage below reads this, not the
+  // insurance- or lending-specific constants directly.
+  const ACTIVE_EVIDENCE_CLAUSES = industry === 'lending' ? LOAN_EVIDENCE_CLAUSES : POLICY_EVIDENCE_CLAUSES;
+  const ACTIVE_TERMS_CLAUSES = industry === 'lending' ? LOAN_TERMS_AND_CONDITIONS_CLAUSES : TERMS_AND_CONDITIONS_CLAUSES;
+
   const WHY_ASK_THIS_EXPLANATIONS: Record<string, { title: string; en: string; hi: string; mr: string; clauseRef: string }> = {
     'field-full-name': {
       title: 'Full Legal Name Verification',
@@ -1705,10 +1827,37 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     },
   };
 
+  // Lending counterpart to WHY_ASK_THIS_EXPLANATIONS: only the fields shared with lending (full name, DOB,
+  // income) need an entry here -- field-smoker and field-section45 are insurance-only and their buttons
+  // never render for industry === 'lending' (see the industry !== 'lending' guard around the smoker field).
+  const LOAN_WHY_ASK_THIS_EXPLANATIONS: Record<string, { title: string; en: string; hi: string; mr: string; clauseRef: string }> = {
+    'field-full-name': {
+      title: 'Full Legal Name Verification',
+      en: "Lenders must verify your name exactly against your PAN or Aadhaar under RBI's KYC norms, so the loan agreement, credit bureau records and repayment schedule all match the same legal identity with no delays.",
+      hi: 'आरबीआई के केवाईसी नियमों के अनुसार, कानूनी नाम पैन या आधार से बिल्कुल मेल खाना चाहिए, ताकि लोन एग्रीमेंट और क्रेडिट ब्यूरो रिकॉर्ड में कोई देरी न हो।',
+      mr: 'आरबीआयच्या केवायसी नियमांनुसार तुमचे कायदेशीर नाव पॅन किंवा आधारशी तंतोतंत जुळणे आवश्यक आहे, जेणेकरून कर्ज करार आणि क्रेडिट ब्युरो नोंदींमध्ये विलंब होणार नाही.',
+      clauseRef: 'RBI Master Direction on KYC, 2016',
+    },
+    'field-dob': {
+      title: 'Date of Birth & Loan Tenure Cap',
+      en: 'Your age decides the maximum loan tenure this lender can offer: the loan must be fully repaid before you turn 60, so an older applicant gets a shorter tenure and a higher EMI for the same amount.',
+      hi: 'आपकी उम्र यह तय करती है कि लोन की अवधि अधिकतम कितनी हो सकती है: लोन 60 वर्ष की आयु से पहले पूरा चुकाना होता है, इसलिए अधिक उम्र में अवधि कम और ईएमआई अधिक होती है।',
+      mr: 'तुमचे वय कर्जाचा जास्तीत जास्त कालावधी ठरवते: वय ६० वर्षे पूर्ण होण्याआधी कर्ज पूर्णपणे फेडावे लागते, त्यामुळे जास्त वयात कालावधी कमी आणि ईएमआय जास्त असतो.',
+      clauseRef: 'Lender tenure policy (RBI sets no fixed age cap for personal loans)',
+    },
+    'field-income': {
+      title: 'Annual Income & Loan Eligibility',
+      en: "Your income decides both how much you can borrow and your EMI affordability: this lender follows RBI's guidance on assessing repayment capacity, so your total EMIs, including this loan, stay within a safe share of your income.",
+      hi: 'आपकी आय से यह तय होता है कि आपको कितना लोन मिल सकता है और ईएमआई कितनी वहन करने योग्य है। आरबीआई के निर्देशों के अनुसार, कुल ईएमआई आपकी आय के सुरक्षित हिस्से के भीतर रहनी चाहिए।',
+      mr: 'तुमच्या उत्पन्नावरून तुम्हाला किती कर्ज मिळू शकते आणि ईएमआय किती परवडणारा आहे हे ठरते. आरबीआयच्या मार्गदर्शनानुसार, एकूण ईएमआय तुमच्या उत्पन्नाच्या सुरक्षित भागातच राहायला हवा.',
+      clauseRef: 'RBI guidance on responsible lending (repayment capacity assessment)',
+    },
+  };
+
   const handleWhyAskThis = (fieldKey: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
     setActiveWhyAskField(fieldKey);
-    const expl = WHY_ASK_THIS_EXPLANATIONS[fieldKey];
+    const expl = (industry === 'lending' ? LOAN_WHY_ASK_THIS_EXPLANATIONS : WHY_ASK_THIS_EXPLANATIONS)[fieldKey];
     if (!expl) return;
 
     playChime();
@@ -1719,7 +1868,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       ...prev,
       {
         sender: 'agent',
-        text: `[Why NexaSure Asks: ${expl.title}]: ${spoken} (Ref: ${expl.clauseRef})`,
+        text: `[Why ${industry === 'lending' ? 'Lendara' : 'NexaSure'} Asks: ${expl.title}]: ${spoken} (Ref: ${expl.clauseRef})`,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       },
     ]);
@@ -2249,7 +2398,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   // Income proof: Muse Spark reads the sample salary slip; account identifiers are masked server-side.
   const handleSalarySlipOcr = async (uploadUrl?: string) => {
     playChime();
-    setChatMessages((prev) => [...prev, { sender: 'agent', text: devRef.current ? `Reading the sample salary slip with ${roleLabel('agent')} for income proof…` : 'Reading your salary slip for income proof…', time: stampNow() }]);
+    setChatMessages((prev) => [...prev, { sender: 'agent', text: devRef.current ? `Reading the sample salary slip with ${roleLabel('agent')} for income proof…` : 'Reading your salary slip for income proof…', time: stampNow(), spoken: false }]);
     try {
       const slipUrl = uploadUrl || '/samples/sample-salary-slip.png';
       setKycPanelOpen(true);
@@ -2260,7 +2409,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       if (!slipCheck.ok) throw new ShieldRefusal(slipCheck.message);
       const slipRedacted = pixelateRegions(slipImg, located.regions);
       setKycRedaction((prev) => prev && { ...prev, regions: located.regions, redactedDataUrl: slipRedacted, locateMs: located.ms, status: `Pixelated in your browser. Sending redacted image to ${roleLabel('agent')}…` });
-      setChatMessages((prev) => [...prev, { sender: 'agent', text: devRef.current ? `${roleLabel('agent')} located ${located.regions.length} identifiers on a blurred copy (${located.ms} ms): ${located.regions.map((r) => r.concept).join(', ')}.` : `Hidden in your browser before the reader model: ${located.regions.map((r) => r.concept).join(', ')}.`, time: stampNow() }]);
+      setChatMessages((prev) => [...prev, { sender: 'agent', text: devRef.current ? `${roleLabel('agent')} located ${located.regions.length} identifiers on a blurred copy (${located.ms} ms): ${located.regions.map((r) => r.concept).join(', ')}.` : `Hidden in your browser before the reader model: ${located.regions.map((r) => r.concept).join(', ')}.`, time: stampNow(), spoken: false }]);
       const t0 = performance.now();
       const res = await fetch('/api/ocr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ documentType: 'salary-slip', imageDataUrl: slipRedacted, leakProbe: Boolean(uploadUrl) }) });
       const data = await res.json();
@@ -2321,7 +2470,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     });
     setChatMessages((prev) => [
       ...prev,
-      { sender: 'agent', text: devRef.current ? `Sending only blurred copies of the ${uploadUrl ? 'uploaded' : 'sample'} ${label} card to ${roleLabel('vision')} to locate the photo, signature and QR code…` : `Locating the private parts of your ${label} card so they can be hidden before anything reads it…`, time: stampNow() },
+      { sender: 'agent', text: devRef.current ? `Sending only blurred copies of the ${uploadUrl ? 'uploaded' : 'sample'} ${label} card to ${roleLabel('vision')} to locate the photo, signature and QR code…` : `Locating the private parts of your ${label} card so they can be hidden before anything reads it…`, time: stampNow(), spoken: false },
     ]);
     try {
       // Only blurred copies leave the browser: SAM sees layout (photo, signature, QR code), never text.
@@ -2385,6 +2534,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             ? `${roleLabel('vision')} found ${regions.length} region${regions.length === 1 ? '' : 's'}: ${found || 'none'}${samMs !== null ? ` in ${samMs} ms` : ''}. Pixelated in the browser before OCR.`
             : `Hidden in your browser before the reader model: ${regions.map((r) => r.concept).join(', ') || 'nothing found'}.`,
           time: stampNow(),
+          spoken: false,
         },
       ]);
 
@@ -2432,6 +2582,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             ? `${roleLabel('agent')} OCR on the redacted image (${modelLabel(data.telemetry?.model) || data.telemetry?.model}, ${data.telemetry?.totalMs} ms): ${summary}. Populating the form.`
             : `Read your ${label} card: ${summary}. Filling the form.`,
           time: stampNow(),
+          spoken: false,
         },
       ]);
       // Named here so the agent's own next reply does not re-ask for a field this scan already filled
@@ -2562,7 +2713,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   };
 
   // Resolves to '' when the agent is listening, otherwise to the message shown to the customer (the caller decides what to undo).
-  const startVoiceListening = async (langOverride?: 'en' | 'hi' | 'mr'): Promise<string> => {
+  const startVoiceListening = async (langOverride?: 'en' | 'hi' | 'mr', startMuted?: boolean): Promise<string> => {
     if (typeof window === 'undefined' || isListeningRef.current) return '';
     setMicPermissionError(null);
     setVoiceTranscriptLive('');
@@ -2576,6 +2727,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       customerId: getCustomerId(),
       autoWelcome: false,
       industry,
+      startMicMuted: !!startMuted,
       onEvent: handleAgentEvent,
       onSpeaking: setSpeakingState,
     });
@@ -2797,13 +2949,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const resumeRemote = async () => {
     const id = normalizeCode(remoteId);
     const key = normalizeResumeKey(remoteKey);
-    if (!/^NXP-[A-HJKMNP-Z2-9]{8}$/.test(id)) return setRemoteError('Enter the proposal code, like NXP-7KQ2M9XD.');
+    if (!/^NXP-[A-HJKMNP-Z2-9]{8}$/.test(id)) return setRemoteError('Enter the application code, like NXP-7KQ2M9XD.');
     if (!key) return setRemoteError('Enter the 10-character resume key, like 7KQ2M-9XDPA.');
     setRemoteBusy(true);
     setRemoteError('');
     try {
       const res = await fetch(`/api/vault?id=${encodeURIComponent(id)}`);
-      if (res.status === 404) return setRemoteError('No saved proposal with that code.');
+      if (res.status === 404) return setRemoteError('No saved application with that code.');
       if (!res.ok) return setRemoteError(res.status === 429 ? 'Too many tries. Wait a minute and try again.' : 'Could not reach the vault. Try again.');
       const { draft, authToken } = await decryptDraft<any>(await res.json(), key, id);
       if (!draft || draft.v !== 1) return setRemoteError('That saved copy could not be read.');
@@ -2817,7 +2969,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         setRemoteKey('');
       }
     } catch (e) {
-      setRemoteError(e instanceof VaultKeyError ? 'That key does not match this proposal.' : 'Something went wrong resuming this proposal.');
+      setRemoteError(e instanceof VaultKeyError ? 'That key does not match this application.' : 'Something went wrong resuming this application.');
     } finally {
       setRemoteBusy(false);
     }
@@ -2826,7 +2978,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const resumeByCode = async () => {
     const id = normalizeCode(resumeCode);
     if (!id) return;
-    if (!(await applyDraft(id))) setResumeError('No saved proposal with that code in this browser.');
+    if (!(await applyDraft(id))) setResumeError('No saved application with that code in this browser.');
     else setResumeError('');
   };
 
@@ -2839,7 +2991,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     track('policy_issued', { step: activeStep, lang: selectedLanguage });
     if (draftId) deleteDraft(draftId);
     setActiveStep(5);
-    const msg = selectedLanguage === 'hi'
+    const msg = industry === 'lending'
+      ? selectedLanguage === 'hi'
+        ? `बधाई हो! आपका Lendara लोन ${id} सफलतापूर्वक वितरित कर दिया गया है।`
+        : selectedLanguage === 'mr'
+        ? `अभिनंदन! तुमचे Lendara कर्ज ${id} यशस्वीपणे वितरित करण्यात आले आहे.`
+        : `Congratulations! Your Lendara loan ${id} has been disbursed successfully.`
+      : selectedLanguage === 'hi'
       ? `बधाई हो! आपकी NexaSure पॉलिसी ${id} सफलतापूर्वक जारी कर दी गई है।`
       : selectedLanguage === 'mr'
       ? `अभिनंदन! तुमची NexaSure पॉलिसी ${id} यशस्वीपणे जारी करण्यात आली आहे.`
@@ -3243,7 +3401,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     try {
       const hash = await sha256Hex(`${proposalFingerprint}|${typed}|${signedAt}`);
       setEsign((e) => ({ ...e, signedAt, hash, fingerprint: proposalFingerprint, error: null, otpError: null, otpCode: null }));
-      setChatMessages((prev) => [...prev, { sender: 'agent', text: `Proposal e-signed by ${typed} after OTP verification (demo e-sign: not legally binding). You can pay the first premium now.`, time: stampNow() }]);
+      setChatMessages((prev) => [...prev, { sender: 'agent', text: `${industry === 'lending' ? 'Loan agreement' : 'Proposal'} e-signed by ${typed} after OTP verification (demo e-sign: not legally binding). You can pay the first ${industry === 'lending' ? 'EMI' : 'premium'} now.`, time: stampNow() }]);
       track('esign_signed', { step: activeStep, lang: selectedLanguage });
     } catch {
       setEsign((e) => ({ ...e, otpError: 'Signing needs a secure (HTTPS) page. Open the app over HTTPS or on localhost.' }));
@@ -3258,7 +3416,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     setTimeout(() => {
       const txnId = `NEXA-TXN-${Math.floor(100000000 + Math.random() * 900000000)}`;
       setPayment((p) => ({ ...p, status: 'paid', txnId, paidAt: new Date().toISOString(), amount }));
-      setChatMessages((prev) => [...prev, { sender: 'agent', text: `First premium of ₹${amount} received (demo checkout: no real money moved). Transaction ${txnId}. You can issue your policy now.`, time: stampNow() }]);
+      setChatMessages((prev) => [...prev, { sender: 'agent', text: `First ${industry === 'lending' ? 'EMI' : 'premium'} of ₹${amount} received (demo checkout: no real money moved). Transaction ${txnId}. You can ${industry === 'lending' ? 'disburse your loan' : 'issue your policy'} now.`, time: stampNow() }]);
       track('payment_succeeded', { step: activeStep, lang: selectedLanguage, meta: { mode: payment.mode } });
     }, 1500);
   };
@@ -3487,7 +3645,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               }}
               className="text-xs font-semibold text-[#DA291C] underline"
             >
-              Resume a saved proposal (on this or another device)
+              Resume a saved application (on this or another device)
             </button>
             {homeStep === 1 && (
               <>
@@ -3555,7 +3713,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 {pendingResume && (
                   <div className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 flex flex-wrap items-center gap-2">
                     <span>
-                      You have a saved proposal <strong className="font-mono">{pendingResume.id}</strong> (step {pendingResume.step}).
+                      You have a saved application <strong className="font-mono">{pendingResume.id}</strong> (step {pendingResume.step}).
                     </span>
                     <button
                       onClick={async () => {
@@ -3664,13 +3822,13 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <span>Test audio</span>
             </button>
 
-            {/* Policy Evidence Drawer Toggle */}
+            {/* Policy/Loan Evidence Drawer Toggle */}
             <button
               onClick={() => setShowEvidenceDrawer(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
-              title="View verbatim IRDAI policy clauses & verified citations"
+              title={`View verbatim ${industry === 'lending' ? 'RBI loan' : 'IRDAI policy'} clauses & verified citations`}
             >
-              <span>Policy Evidence</span>
+              <span>{industry === 'lending' ? 'Loan Evidence' : 'Policy Evidence'}</span>
             </button>
 
             {/* Statutory Terms & Conditions Drawer Toggle */}
@@ -3678,23 +3836,23 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               id="btn-terms-conditions"
               onClick={() => setShowTermsDrawer(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
-              title="View statutory Terms and Conditions & IRDAI consumer protections"
+              title={`View statutory Terms and Conditions & ${industry === 'lending' ? 'RBI borrower' : 'IRDAI consumer'} protections`}
             >
               <span>Terms & Conditions</span>
             </button>
 
-            {/* Pause and resume: each proposal has its own code */}
+            {/* Pause and resume: each application has its own code */}
             <span
               className="hidden xl:inline-flex items-center px-2 py-1 rounded-full bg-slate-100 text-slate-600 text-[11px] border border-slate-200"
               style={{ fontFamily: 'var(--font-mono-labels)' }}
-              title="This proposal's unique code"
+              title={`This ${industry === 'lending' ? 'loan application' : 'proposal'}'s unique code`}
             >
               {draftId || '…'}
             </span>
             <button
               onClick={pauseProposal}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
-              title="Save this proposal and stop the live session"
+              title={`Save this ${industry === 'lending' ? 'loan application' : 'proposal'} and stop the live session`}
             >
               <span>Pause</span>
             </button>
@@ -3705,7 +3863,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 setShowResumePanel(true);
               }}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors border border-slate-200"
-              title="Continue a paused proposal"
+              title={`Continue a paused ${industry === 'lending' ? 'loan application' : 'proposal'}`}
             >
               <span>Resume</span>
             </button>
@@ -3735,10 +3893,10 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       {pendingResume && (
         <div role="alert" className="shrink-0 mx-4 lg:mx-6 mt-2 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 flex flex-wrap items-center gap-2">
           <span>
-            You have a saved proposal <strong className="font-mono">{pendingResume.id}</strong> (step {pendingResume.step}, saved {new Date(pendingResume.savedAt).toLocaleString()}).
+            You have a saved application <strong className="font-mono">{pendingResume.id}</strong> (step {pendingResume.step}, saved {new Date(pendingResume.savedAt).toLocaleString()}).
           </span>
           <button onClick={() => applyDraft(pendingResume.id)} className="px-3 py-1 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white font-semibold">Resume it</button>
-          <button onClick={startNewProposal} className="px-3 py-1 rounded-lg bg-white border border-slate-300 font-semibold">Start a new proposal</button>
+          <button onClick={startNewProposal} className="px-3 py-1 rounded-lg bg-white border border-slate-300 font-semibold">Start a new {industry === 'lending' ? 'loan application' : 'proposal'}</button>
         </div>
       )}
 
@@ -3789,8 +3947,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               </>
             ) : (
               <>
-                <h3 className="font-bold text-base mb-1">Resume a proposal</h3>
-                <p className="text-xs text-slate-600 mb-2">Proposals paused in this browser. Your ID numbers are kept sealed in this browser; signature and payment are never saved.</p>
+                <h3 className="font-bold text-base mb-1">Resume an application</h3>
+                <p className="text-xs text-slate-600 mb-2">Applications paused in this browser. Your ID numbers are kept sealed in this browser; signature and payment are never saved.</p>
                 <ul className="mb-3 max-h-40 overflow-y-auto divide-y divide-slate-100">
                   {savedProposals.length === 0 && <li className="py-2 text-xs text-slate-500">Nothing saved yet.</li>}
                   {savedProposals.map((m) => (
@@ -3827,7 +3985,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 {resumeError && <p className="mt-1 text-xs text-red-600">{resumeError}</p>}
                 <div className="mt-4 border-t border-slate-200 pt-3">
                   <h4 className="text-sm font-bold">Resume on another device</h4>
-                  <p className="text-xs text-slate-600 mb-2">Enter the proposal code and the resume key you were shown when you paused. The draft is decrypted in this browser; the server cannot read it.</p>
+                  <p className="text-xs text-slate-600 mb-2">Enter the application code and the resume key you were shown when you paused. The draft is decrypted in this browser; the server cannot read it.</p>
                   <div className="flex flex-col gap-2">
                     <input
                       data-testid="vault-resume-id"
@@ -4117,14 +4275,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <div className="size-8 rounded-lg bg-white/10 flex items-center justify-center text-[11px] font-bold border border-white/15 shrink-0">
                 OB
               </div>
-              <h3 className="text-sm font-bold tracking-tight text-white shrink-0">Need assistance with your proposal?</h3>
+              <h3 className="text-sm font-bold tracking-tight text-white shrink-0">Need assistance with your {industry === 'lending' ? 'loan application' : 'proposal'}?</h3>
               <span className="text-[11px] px-2 py-0.5 rounded-md bg-white/10 text-slate-200 font-medium border border-white/15 shrink-0">
                 Live voice assistant</span>
               <p
                 className="text-xs text-slate-300 truncate hidden xl:block"
-                title="Talk to the assistant while you fill in the form. It explains riders, income tiers and clauses, and can fill fields for you with your consent."
+                title={`Talk to the assistant while you fill in the form. It explains ${industry === 'lending' ? 'add-ons' : 'riders'}, income tiers and clauses, and can fill fields for you with your consent.`}
               >
-                Talk to the assistant while you fill in the form. It explains riders, income tiers and clauses, and can fill fields for you with your consent.
+                Talk to the assistant while you fill in the form. It explains {industry === 'lending' ? 'add-ons' : 'riders'}, income tiers and clauses, and can fill fields for you with your consent.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
@@ -4407,7 +4565,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         type="button"
                         onClick={(e) => handleWhyAskThis('field-full-name', e)}
                         className="text-[11px] text-slate-500 hover:text-[#DA291C] font-medium transition-colors flex items-center gap-1"
-                        title="Why does NexaSure ask this?"
+                        title={`Why does ${industry === 'lending' ? 'Lendara' : 'NexaSure'} ask this?`}
                       >
                         <span>Why?</span>
                       </button>
@@ -4458,7 +4616,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         type="button"
                         onClick={(e) => handleWhyAskThis('field-dob', e)}
                         className="text-[11px] text-slate-500 hover:text-[#DA291C] font-medium transition-colors flex items-center gap-1"
-                        title="Why does NexaSure ask this?"
+                        title={`Why does ${industry === 'lending' ? 'Lendara' : 'NexaSure'} ask this?`}
                       >
                         <span>Why?</span>
                       </button>
@@ -4554,7 +4712,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         type="button"
                         onClick={(e) => handleWhyAskThis('field-income', e)}
                         className="text-[11px] text-slate-500 hover:text-[#DA291C] font-medium transition-colors flex items-center gap-1"
-                        title="Why does NexaSure ask this?"
+                        title={`Why does ${industry === 'lending' ? 'Lendara' : 'NexaSure'} ask this?`}
                       >
                         <span>Why?</span>
                       </button>
@@ -4871,6 +5029,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   )}
                 </div>
 
+                {/* CIBIL/credit score is a lending-underwriting concept (loan repayment risk) with no place in
+                    life insurance underwriting (health risk) -- lending-only (reported live 26 Nov 2026 as
+                    showing unconditionally on the insurance side). Aadhaar e-KYC above stays shared: both
+                    industries legitimately use it for identity verification. */}
+                {industry === 'lending' && (
                 <div id="field-cibil-check" className="p-3 rounded-xl border border-slate-200 bg-white text-xs space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-slate-800">Credit score check (PAN)</span>
@@ -4895,6 +5058,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     <p className="text-[11px] text-slate-500">Soft inquiry only — this check does not affect your CIBIL score.</p>
                   )}
                 </div>
+                )}
               </div>
 
               <div className="flex justify-end pt-1.5 border-t border-slate-100">
@@ -5300,7 +5464,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         If you suffer permanent disability, your remaining EMIs for the rest of the loan tenure are 100% waived; the loan stays in good standing.
                       </p>
                       <div className="text-[11px] font-medium text-slate-500">
-                        Purely optional — not a condition of this loan. You are free to choose any insurer, or none.
+                        Purely optional — not a condition of this loan. You are free to choose any lender, or none.
                       </div>
                     </div>
                   </div>
@@ -6007,23 +6171,23 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   {policyCard.status === 'ready' && policyCard.dataUrl ? (
                     <div className="w-full max-w-md flex flex-col items-center gap-2">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={policyCard.dataUrl} alt={`Policy summary card generated by ${roleLabel('image')}`}className="w-full rounded-xl border border-emerald-200 shadow-sm" />
+                      <img src={policyCard.dataUrl} alt={`${industry === 'lending' ? 'Loan' : 'Policy'} summary card generated by ${roleLabel('image')}`}className="w-full rounded-xl border border-emerald-200 shadow-sm" />
                       <span className="text-[11px] tabular-nums text-emerald-700">
-                        Policy card rendered by {roleLabel('image')} in {policyCard.ms} ms (pre-generated on the last step)</span>
+                        {industry === 'lending' ? 'Loan' : 'Policy'} card rendered by {roleLabel('image')} in {policyCard.ms} ms (pre-generated on the last step)</span>
                       <a
                         href={policyCard.dataUrl}
-                        download={`${proposalId || 'policy'}-card`}
+                        download={`${proposalId || (industry === 'lending' ? 'loan' : 'policy')}-card`}
                         className="mt-1 px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-all shadow-sm"
                       >
-                         Download Policy Card
+                         Download {industry === 'lending' ? 'Loan' : 'Policy'} Card
                       </a>
                     </div>
                   ) : policyCard.status === 'generating' ? (
                     <div className="w-full max-w-md aspect-square rounded-xl border border-emerald-200 bg-white/60 animate-pulse flex items-center justify-center text-xs text-emerald-800">
-                      {roleLabel('image')} is rendering your policy card…
+                      {roleLabel('image')} is rendering your {industry === 'lending' ? 'loan' : 'policy'} card…
                     </div>
                   ) : policyCard.status === 'error' ? (
-                    <p className="text-[11px] text-red-700">Policy card failed ({wording('errorNote')}): {policyCard.error}</p>
+                    <p className="text-[11px] text-red-700">{industry === 'lending' ? 'Loan' : 'Policy'} card failed ({wording('errorNote')}): {policyCard.error}</p>
                   ) : null}
                   <button
                     onClick={handleDownloadAuditCertificate}
@@ -6127,7 +6291,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     </div>
                   ) : (
                     <>
-                      {payment.status === 'paid' && <p className="text-xs font-semibold text-amber-700">The premium changed after you paid, so please pay again.</p>}
+                      {payment.status === 'paid' && <p className="text-xs font-semibold text-amber-700">The {industry === 'lending' ? 'EMI' : 'premium'} changed after you paid, so please pay again.</p>}
                       <div className="flex flex-wrap items-center gap-2">
                         {([['upi', 'UPI'], ['card', 'Card'], ['netbanking', 'Net banking'], ['autopay', 'Monthly auto-pay']] as const).map(([m, label]) => (
                           <button
@@ -6156,7 +6320,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                           {payment.status === 'processing' ? 'Processing…' : `Pay ₹${totalMonthlyPayable} (demo)`}
                         </button>
                       </div>
-                      {!esignValid && <p className="text-[11px] text-slate-500">Sign the proposal first.</p>}
+                      {!esignValid && <p className="text-[11px] text-slate-500">Sign the {industry === 'lending' ? 'loan agreement' : 'proposal'} first.</p>}
                     </>
                   )}
                 </div>
@@ -6189,7 +6353,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <button
                     onClick={submitPolicyProposal}
                     disabled={!esignValid || !paymentValid}
-                    title={!esignValid || !paymentValid ? 'Sign the proposal and pay the first premium first' : undefined}
+                    title={!esignValid || !paymentValid ? `Sign the ${industry === 'lending' ? 'loan agreement and pay the first EMI' : 'proposal and pay the first premium'} first` : undefined}
                     className="px-7 py-3.5 rounded-xl bg-[#DA291C] hover:bg-[#B91C1C] text-white font-bold text-xs uppercase tracking-wider shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     {industry === 'lending' ? `Confirm & Disburse Loan (₹${totalMonthlyPayable}/mo EMI)` : `Confirm & Lock Policy (₹${totalMonthlyPayable}/mo)`}
@@ -6723,16 +6887,21 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   <div
                     key={i}
                     className={`p-3 rounded-xl leading-relaxed ${
-                      msg.sender === 'agent'
+                      msg.spoken === false
+                        ? 'bg-transparent text-slate-400 border border-dashed border-white/10'
+                        : msg.sender === 'agent'
                         ? 'bg-white/5 text-slate-100'
                         : 'bg-white/10 text-white ml-6 border border-white/10'
                     }`}
                   >
                     <div className="flex justify-between text-[11px] text-slate-400 tabular-nums mb-1">
-                      <span className="font-bold uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono-labels)' }}>{msg.sender === 'agent' ? agentLabel(msg.role) : 'You'}</span>
+                      <span className="font-bold uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono-labels)' }}>
+                        {msg.sender === 'agent' ? agentLabel(msg.role) : 'You'}
+                        {msg.spoken === false ? ' · not spoken' : ''}
+                      </span>
                       <span style={{ fontFamily: 'var(--font-mono-labels)' }}>{msg.time}</span>
                     </div>
-                    <p>{msg.text}</p>
+                    <p className={msg.spoken === false ? 'italic' : undefined}>{msg.text}</p>
                   </div>
                 ))}
               </div>
@@ -6952,8 +7121,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <div className="flex items-center gap-2.5">
                 <span className="text-2xl"></span>
                 <div>
-                  <h3 id="evidence-drawer-title" className="text-sm font-bold text-slate-950">Official Policy Evidence Viewer</h3>
-                  <p className="text-[11px] text-slate-500 tabular-nums">Demo product, not a registered plan • NexaSure Flexi Shield</p>
+                  <h3 id="evidence-drawer-title" className="text-sm font-bold text-slate-950">Official {industry === 'lending' ? 'Loan' : 'Policy'} Evidence Viewer</h3>
+                  <p className="text-[11px] text-slate-500 tabular-nums">Demo product, not a registered plan • {industry === 'lending' ? 'Lendara Personal Loan' : 'NexaSure Flexi Shield'}</p>
                 </div>
               </div>
               <button
@@ -6967,7 +7136,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
             {/* Clause Selector Tabs */}
             <div className="flex gap-1.5 my-3 overflow-x-auto pb-1 text-xs">
-              {Object.entries(POLICY_EVIDENCE_CLAUSES).map(([key, item]) => (
+              {Object.entries(ACTIVE_EVIDENCE_CLAUSES).map(([key, item]) => (
                 <button
                   key={key}
                   onClick={() => setSelectedEvidenceClause(key)}
@@ -6983,22 +7152,22 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             </div>
 
             {/* Rendered Document View */}
-            {POLICY_EVIDENCE_CLAUSES[selectedEvidenceClause] && (
+            {ACTIVE_EVIDENCE_CLAUSES[selectedEvidenceClause] && (
               <div className="flex-1 flex flex-col gap-4">
                 <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200 flex flex-col gap-2">
                   <div className="flex justify-between items-center text-[11px] text-amber-900 tabular-nums">
-                    <span className="font-bold">{POLICY_EVIDENCE_CLAUSES[selectedEvidenceClause].document}</span>
-                    <span>Page {POLICY_EVIDENCE_CLAUSES[selectedEvidenceClause].page}</span>
+                    <span className="font-bold">{ACTIVE_EVIDENCE_CLAUSES[selectedEvidenceClause].document}</span>
+                    <span>Page {ACTIVE_EVIDENCE_CLAUSES[selectedEvidenceClause].page}</span>
                   </div>
-                  <h4 className="text-xs font-bold text-slate-900">{POLICY_EVIDENCE_CLAUSES[selectedEvidenceClause].title}</h4>
-                  
+                  <h4 className="text-xs font-bold text-slate-900">{ACTIVE_EVIDENCE_CLAUSES[selectedEvidenceClause].title}</h4>
+
                   {/* Highlighted Yellow Text Excerpt */}
                   <div className="p-3.5 rounded-xl bg-amber-100/90 border-l-4 border-amber-500 text-xs text-slate-950 leading-relaxed font-serif">
-                    "{POLICY_EVIDENCE_CLAUSES[selectedEvidenceClause].highlightedText}"
+                    "{ACTIVE_EVIDENCE_CLAUSES[selectedEvidenceClause].highlightedText}"
                   </div>
 
                   <p className="text-[11px] text-amber-950 font-medium">
-                     <strong>Plain English Explanation:</strong> {POLICY_EVIDENCE_CLAUSES[selectedEvidenceClause].summary}
+                     <strong>Plain English Explanation:</strong> {ACTIVE_EVIDENCE_CLAUSES[selectedEvidenceClause].summary}
                   </p>
                 </div>
 
@@ -7201,12 +7370,20 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               {/* Quick Voice Question Prompts */}
               <div className="flex flex-wrap gap-1.5 items-center">
                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Ask {agentLabel(mode)}:</span>
-                {[
-                  'What is the 30-day Free-Look?',
-                  'What is Section 45?',
-                  'What is the Grace Period?',
-                  'What is the Suicide Clause?',
-                ].map((prompt, pIdx) => (
+                {(industry === 'lending'
+                  ? [
+                      'What is the cooling-off period?',
+                      'Is there a prepayment penalty?',
+                      'What if I miss an EMI?',
+                      'What is Loan EMI Protection?',
+                    ]
+                  : [
+                      'What is the 30-day Free-Look?',
+                      'What is Section 45?',
+                      'What is the Grace Period?',
+                      'What is the Suicide Clause?',
+                    ]
+                ).map((prompt, pIdx) => (
                   <button
                     key={pIdx}
                     type="button"
@@ -7224,7 +7401,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
             {/* Clauses List */}
             <div className="flex-1 overflow-y-auto p-5 space-y-3.5">
-              {TERMS_AND_CONDITIONS_CLAUSES
+              {ACTIVE_TERMS_CLAUSES
                 .filter(
                   (c) =>
                     c.title.toLowerCase().includes(termsSearchQuery.toLowerCase()) ||

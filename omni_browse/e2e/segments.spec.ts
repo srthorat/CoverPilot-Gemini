@@ -149,9 +149,12 @@ test('SEG-cross-01: Step 3 validation differs by segment — a loan can skip the
   await expect(page.getByRole('heading', { name: 'Step 4: Income & Employment Declarations' })).toBeVisible();
 });
 
-test('SEG-cross-02: switching segment from the home screen rebrands the pre-connect welcome bubble (no live session)', async ({ page }) => {
+test('SEG-cross-02: the transcript starts empty before connecting, regardless of segment (no live session)', async ({ page }) => {
+  // No seed bubble (removed 26 Nov 2026, replacing an insurance-only welcome line that needed its own
+  // rebranding effect to show "Lendara" for lending instead): the "Accept and start co-browsing" button is
+  // self-explanatory on its own, so the transcript panel has nothing to show before a real session starts.
   await startNewLoan(page);
-  await expect(page.getByText(/Welcome to Lendara! I am OmniCB Agent/)).toBeVisible();
+  await expect(page.getByText(/Welcome to (NexaSure|Lendara)! I am OmniCB Agent/)).not.toBeVisible();
 });
 
 test('SEG-cross-03: a paused lending proposal resumes as lending, not insurance (industry was not in the saved draft)', async ({ page, browser }) => {

@@ -30,7 +30,6 @@ from coverpilot.vertex import (
     normalise_form_action,
     retry_in_language_note,
     say_note,
-    should_suppress_echo_interruption,
 )
 
 
@@ -693,66 +692,3 @@ def test_english_and_already_devanagari_turns_are_not_sent_to_the_transliterator
 
     asyncio.run(main())
     assert asked == []
-
-
-def test_echo_guard_decision_only_suppresses_within_the_grace_window_and_local_disagreement():
-    # Within the grace window and local VAD disagrees (does not think anyone is speaking): suppress.
-    assert should_suppress_echo_interruption(local_vad_speaking=False, reply_started_at=100.0, now=100.3) is True
-    # Local VAD agrees someone is speaking: never suppress, however early -- trust the stronger of two
-    # signals that happen to agree, and never override a customer who the local VAD also hears.
-    assert should_suppress_echo_interruption(local_vad_speaking=True, reply_started_at=100.0, now=100.3) is False
-    # Well outside the grace window: a reply running this long is the customer's problem to interrupt
-    # normally, not an echo of the bot's own opening words.
-    assert should_suppress_echo_interruption(local_vad_speaking=False, reply_started_at=100.0, now=103.0) is False
-    # No reply in flight (nothing to protect): never suppress.
-    assert should_suppress_echo_interruption(local_vad_speaking=False, reply_started_at=None, now=100.3) is False
-    # Right at the boundary: grace_s is exclusive.
-    assert should_suppress_echo_interruption(local_vad_speaking=False, reply_started_at=100.0, now=101.5) is False
-    assert should_suppress_echo_interruption(local_vad_speaking=False, reply_started_at=100.0, now=101.49) is True
-
-
-def test_echo_guard_wiring_suppresses_an_early_interruption_local_vad_disagrees_with(monkeypatch):
-    """CoverPilotLiveService itself: VAD frames update local state, and an "interrupted" message arriving
-    within the grace window of the reply's first audio chunk is suppressed only while local VAD disagrees."""
-    from pipecat.frames.frames import VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame
-
-    class FakeBase:
-        def __init__(self, *a, **k):
-            pass
-
-        async def process_frame(self, frame, direction):
-            pass
-
-        async def _handle_server_message(self, message):
-            pass
-
-    monkeypatch.setattr("pipecat.services.google.gemini_live.vertex.llm.GeminiLiveVertexLLMService", FakeBase)
-    Service = live_service_class()
-    svc = Service()
-
-    def message(*, interrupted=False, has_audio=False, turn_complete=False):
-        parts = [SimpleNamespace(inline_data=object())] if has_audio else []
-        model_turn = SimpleNamespace(parts=parts) if has_audio else None
-        sc = SimpleNamespace(model_turn=model_turn, interrupted=interrupted, turn_complete=turn_complete)
-        return SimpleNamespace(server_content=sc)
-
-    async def main():
-        # The reply starts (first audio chunk); an interruption arriving right after, with local VAD
-        # silent, is the suppressed case.
-        await svc._handle_server_message(message(has_audio=True))
-        m1 = message(interrupted=True)
-        await svc._handle_server_message(m1)
-        assert m1.server_content.interrupted is False  # the gate cleared it before it could reach the base class
-        assert svc.echo_guard_suppressed == 1
-
-        # A fresh reply, but this time local VAD agrees someone is speaking: never suppressed.
-        await svc.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.UPSTREAM)
-        await svc._handle_server_message(message(has_audio=True))
-        m2 = message(interrupted=True)
-        await svc._handle_server_message(m2)
-        assert m2.server_content.interrupted is True
-        assert svc.echo_guard_suppressed == 1  # unchanged
-
-        await svc.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.UPSTREAM)
-
-    asyncio.run(main())

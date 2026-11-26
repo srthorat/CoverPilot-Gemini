@@ -48,7 +48,8 @@ from pipecat.pipeline.service_switcher import ManuallySwitchServiceFrame
 from pipecat.pipeline.task import PipelineParams, PipelineTask
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.processors.aggregators.llm_context import LLMContext
-from pipecat.turns.user_turn_strategies import ExternalUserTurnStrategies
+from pipecat.turns.user_start.vad_user_turn_start_strategy import VADUserTurnStartStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies, default_user_turn_stop_strategies
 from pipecat.processors.aggregators.llm_response_universal import (
     LLMContextAggregatorPair,
     LLMUserAggregatorParams,
@@ -175,7 +176,7 @@ def welcome_text(industry: str, lang: str) -> str:
 def build_vertex_processors(settings: Settings, session: SessionState, *, sample_rate_out: int = AUDIO_OUT_RATE):
     """MODEL_PROVIDER=vertex: one Gemini Live service does the hearing, the speaking and the typed actions (as
     function calls). Returns the same tuple shape as the Meta path with stt, tts, injector and ack set to None."""
-    from pipecat.services.google.gemini_live.llm import GeminiVADParams, StartSensitivity
+    from pipecat.services.google.gemini_live.llm import GeminiVADParams
     from pipecat.services.google.gemini_live.vertex.llm import GeminiLiveVertexLLMService
 
     LiveService = live_service_class()  # pipecat's service, plus appended messages that carry the screenshot
@@ -197,12 +198,16 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
             # A reply that never ends (seen in Hindi: audio streamed for 90 s with no turn_complete) blocks every later
             # question, because the pipeline keeps the bot 'speaking' until the turn completes. The cap ends it at the model.
             max_tokens=settings.vertex_live_max_tokens,
-            # Turn detection is server-side (Gemini Live's own VAD; see the note on `aggregators` below) with no local
-            # echo-blip guard like the Meta/Silero path has. Reported live (16 Nov): the bot's own voice cuts off
-            # mid-word, consistent with the server's default start-of-speech sensitivity treating a brief noise or
-            # speaker bleed as the customer barging in. LOW requires clearer, more confident speech before it ends
-            # the bot's turn, trading a little barge-in responsiveness for not truncating the bot mid-sentence.
-            vad=GeminiVADParams(start_sensitivity=StartSensitivity.START_SENSITIVITY_LOW),
+            # Server-side VAD is OFF. Reported live (16 Nov, and again as late as 25 Nov): with Gemini's own
+            # VAD deciding interruptions from raw audio it receives, the bot's own voice from the speakers,
+            # picked back up by the mic, got misread as the customer and cut replies off mid-word -- an
+            # ECHO_GUARD_GRACE_S cross-check against local VAD (see vertex.py's git history) never once fired
+            # in 72h of production logs, because outside its narrow grace window Gemini's signal was trusted
+            # unconditionally, and within it the two VADs hear the same uncancelled echo and agree rather than
+            # disagree on a speaker setup. Disabling server VAD and driving turns from local VAD instead (see
+            # `aggregators` below) matches the Meta/Silero path, which has never shown this failure: local VAD
+            # requires sustained, confident speech before it will ever call something an interruption.
+            vad=GeminiVADParams(disabled=True),
         ),
         # The welcome line is sent by bot.py (auto_welcome) or by the web app; the model must not greet on its own.
         inference_on_context_initialization=False,
@@ -210,25 +215,27 @@ def build_vertex_processors(settings: Settings, session: SessionState, *, sample
     llm._coverpilot_role = role  # the role it was built for; apply_role skips a switch to the same role
     # The context carries the conversation for the aggregators and the presenter; the Live service keeps its own.
     context = LLMContext(seed_messages(session, system))  # system prompt, plus memory and the turns before a pause
-    # Turn detection and barge-in are Gemini Live's: audio streams to the model continuously and its own
-    # server-side VAD ends the turn and raises the interruption -- pipecat's own docs confirm this is not
-    # gated by anything client-side (GeminiLiveLLMService._handle_server_message: "the service triggers
-    # interruptions... it does not emit UserStarted/StoppedSpeakingFrames, as the Gemini Live API does not
-    # give us broadly reliable signals"). ExternalUserTurnStrategies keeps that the same here, and avoids
-    # pipecat's default strategies loading a Smart Turn ONNX model for every session (0.3 s on the event
-    # loop, two inference sessions kept alive) that nothing here would use, since VertexTurnTracker already
-    # records turns independently for memory and history.
-    #
-    # The local Silero VAD below does NOT gate that -- it can't, the interruption fires in
-    # CoverPilotLiveService._handle_server_message before any aggregator sees the message. It exists only
-    # so CoverPilotLiveService can cross-check Gemini's signal against a second, local opinion: live (16 Nov
-    # 2026) the bot's own voice from the speakers got misheard as the customer and cut its own reply off
-    # mid-word ("Welcome" then silence) within the first second. See the echo guard in vertex.py.
+    # Turn detection and barge-in are locally-driven turns (pipecat's own documented mode for Gemini Live,
+    # GeminiVADParams(disabled=True) above): local Silero VAD + Smart Turn below are now the sole arbiter,
+    # the same two-gate mechanism as the Meta/Silero path (bot.py's Meta pipeline leaves UserTurnStrategies
+    # unset, which defaults to exactly this VAD + TurnAnalyzerUserTurnStopStrategy(LocalSmartTurnAnalyzerV3)
+    # pair -- using a plain silence timeout here instead, as an earlier version of this code did to dodge
+    # Smart Turn's ~0.3s one-time model load, meant mirroring only half of the mechanism that makes Meta's
+    # line reliable). The aggregator turns VAD speech into real UserStartedSpeakingFrame/UserStoppedSpeaking-
+    # Frame frames, which GeminiLiveVertexLLMService.process_frame automatically translates into
+    # activity_start/activity_end realtime-input signals -- Gemini only "hears" audio, and can only raise an
+    # interruption, inside the window local VAD opened. start is still VAD-only, not the library's own
+    # default pair (VAD + TranscriptionUserTurnStartStrategy): this path has no local transcription stream
+    # for that second signal to key off, since Gemini Live transcribes server-side, not through a local STT
+    # service in this pipeline.
     aggregators = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
             empty_user_turn=None,
-            user_turn_strategies=ExternalUserTurnStrategies(),
+            user_turn_strategies=UserTurnStrategies(
+                start=[VADUserTurnStartStrategy()],
+                stop=default_user_turn_stop_strategies(),
+            ),
             vad_analyzer=SileroVADAnalyzer(params=VADParams(confidence=0.8, start_secs=0.4, stop_secs=0.2, min_volume=0.6)),
         ),
     )
@@ -504,25 +511,22 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
 
     async def speak(text: str, *, greeting: bool = False, natural: bool = False) -> None:
         """Say something the application decided (welcome line, a correction, the web app's 'speak'). Meta: the TTS
-        service reads it. Vertex: there is no TTS service, so the Live model is asked to say it: a scripted line
-        like this is a few seconds of audio, so a pure greeting gets a much tighter runaway limit than an
-        open-ended conversational reply (seen live 16 Nov 2026: a welcome-back line, sent alongside rich prior-turn
-        context, ran for the full 40s before the guard cut it, leaving the customer with nothing after the greeting).
-
-        Only a greeting tightens the guard, not every natural-phrased line: a mid-session announcement (e.g. a
-        role-switch introduction) can arrive batched with an already-pending customer question -- seen live 16
-        Nov 2026, running the acceptance suite: the Guardian intro and the customer's next question arrived
-        together during the role-switch reconnect, and the 12s limit meant for the short intro alone cut off the
-        real answer mid-word. The default (40s) budget covers a reply that turns out to carry both.
+        service reads it. Vertex: there is no TTS service, so the Live model is asked to say it.
 
         greeting and natural both use convey_note, not say_note: live 16 Nov 2026, the plain connect-time welcome
         (no prior context, nothing unusual about the turn) still cut off mid-word under say_note's verbatim
         mandate. convey_note asks for the same information as an open request instead, the way every other reply
         in this conversation already works, rather than fighting the model's own turn-taking with "recite this
-        exactly"."""
+        exactly".
+
+        Greetings no longer get a tighter runaway cap than any other reply (removed 26 Nov 2026): the system
+        prompt's own 35-word reply budget can genuinely take 12-18s to speak at a natural pace, and the 12s cap
+        this used to set (guard.expect_short_reply(12.0)) was cutting off ordinary, non-runaway greetings for
+        exactly that reason -- confirmed live twice in one session. It existed for a real but rarer failure (16
+        Nov 2026: a welcome-back line, sent alongside rich prior-turn context, ran the full 40s default before
+        being cut, leaving the customer with nothing meanwhile); the default 40s budget every other turn already
+        uses safely is the simpler, correct trade against a cap that was firing on normal replies."""
         if vertex:
-            if guard is not None and greeting:
-                guard.expect_short_reply(12.0)
             await send_to_model((convey_note if greeting or natural else say_note)(text[:1200]))
         else:
             await task.queue_frames([TTSSpeakFrame(text=text[:1200])])
