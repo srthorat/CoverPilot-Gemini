@@ -4,7 +4,7 @@
 
 let cachedSessionId: string | null = null;
 
-function getSessionId(): string {
+export function getSessionId(): string {
   if (cachedSessionId) return cachedSessionId;
   try {
     const stored = sessionStorage.getItem('cp_telemetry_session');
