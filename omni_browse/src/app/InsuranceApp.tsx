@@ -2,6 +2,7 @@
 
 import { blurCopy } from '@/lib/kyc-blur';
 import { track } from '@/lib/telemetry-client';
+import { markLeadStatus, reportLead } from '@/lib/leads-client';
 import { ALLOW_OWN_FILES, MODEL_PROVIDER_PUBLIC } from '@/lib/flags';
 import { PROVIDER_ERROR_LINE, modelLabel, roleLabel, runtimeStrip, wording } from '@/lib/model-labels';
 import { decryptDraft, encryptDraft, generateResumeKey, normalizeResumeKey, storedAuth, storeAuth, VaultKeyError } from '@/lib/vault';
@@ -576,6 +577,40 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   guardianSectionRef.current = guardianSection;
   const profileRef = useRef(profile);
   profileRef.current = profile;
+  // Read by the pagehide/visibilitychange listener below: assigning a plain object during render (not in an
+  // effect) means the listener's closure always sees the latest values without re-registering every render.
+  const leadSnapshotRef = useRef({ draftId: '', name: '', mobile: '', step: 1, industry: 'insurance' as 'insurance' | 'lending', lang: 'en', paid: false });
+  leadSnapshotRef.current = {
+    draftId,
+    name: profile.fullName,
+    mobile: profile.mobileNumber,
+    step: activeStep,
+    industry,
+    lang: selectedLanguage,
+    paid: payment.status === 'paid',
+  };
+  // Every session that enters a name or mobile and has not paid should become a lead, not only ones where
+  // the customer clicks Pause: this covers a tab closed, a navigation away, or a refresh. pagehide is the
+  // reliable "the page is actually going away" signal; the hidden-visibilitychange fallback catches mobile
+  // Safari, which does not fire pagehide on every exit.
+  useEffect(() => {
+    const captureIfOpen = () => {
+      const snap = leadSnapshotRef.current;
+      if (snap.paid) return;
+      if (!snap.name && !/^[6-9]\d{9}$/.test(snap.mobile)) return;
+      reportLead({ draftId: snap.draftId || undefined, name: snap.name, mobile: snap.mobile, step: snap.step, industry: snap.industry, lang: snap.lang });
+      track('proposal_paused', { step: snap.step, lang: snap.lang, meta: { industry: snap.industry } });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') captureIfOpen();
+    };
+    window.addEventListener('pagehide', captureIfOpen);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', captureIfOpen);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
   const nominationRef = useRef<any>(null);
   const stampNow = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -2902,6 +2937,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     setStepNotice(null);
     setMode('cobrowse');
     setEntry('done');
+    markLeadStatus(id, 'resumed');
     return true;
   };
 
@@ -2914,6 +2950,10 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
 
   const pauseProposal = async () => {
     if (!draftId) return;
+    if (payment.status !== 'paid' && (profile.fullName || /^[6-9]\d{9}$/.test(profile.mobileNumber))) {
+      reportLead({ draftId, name: profile.fullName, mobile: profile.mobileNumber, step: activeStep, industry, lang: selectedLanguage });
+      track('proposal_paused', { step: activeStep, lang: selectedLanguage, meta: { industry } });
+    }
     const saved = draftHasContent ? saveDraft(draftId, { ...draftSnapshot(), idsSealed: await sealIds(idNumbers()) }, activeStep) : true;
     setDraftReady(true);
     setSavedProposals(readIndex());
@@ -3418,6 +3458,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       setPayment((p) => ({ ...p, status: 'paid', txnId, paidAt: new Date().toISOString(), amount }));
       setChatMessages((prev) => [...prev, { sender: 'agent', text: `First ${industry === 'lending' ? 'EMI' : 'premium'} of ₹${amount} received (demo checkout: no real money moved). Transaction ${txnId}. You can ${industry === 'lending' ? 'disburse your loan' : 'issue your policy'} now.`, time: stampNow() }]);
       track('payment_succeeded', { step: activeStep, lang: selectedLanguage, meta: { mode: payment.mode } });
+      markLeadStatus(draftId, 'converted');
     }, 1500);
   };
 
