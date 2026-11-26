@@ -3,7 +3,9 @@
 // Internal ops view: where customers actually are in the funnel right now, not just whether the app
 // builds and the tests pass. Reads the same summary the telemetry store computes from events the app
 // sends via src/lib/telemetry-client.ts. Gated by ADMIN_KEY (see src/app/api/telemetry/route.ts) since
-// this route is reachable by anyone who can open the demo host.
+// this route is reachable by anyone who can open the demo host. Styled to match the main app's own
+// brand (light background, ink text, brand red, the Velox CoverPilot mark) rather than a separate
+// admin-only theme, same as /admin/leads.
 
 import { useEffect, useRef, useState } from 'react';
 
@@ -84,24 +86,31 @@ export default function AdminPage() {
 
   if (!key || (error === 'Unauthorized' && data === null)) {
     return (
-      <main className="min-h-screen flex items-center justify-center bg-slate-950 text-white px-4">
-        <div className="max-w-sm w-full space-y-3">
-          <h1 className="text-lg font-bold">CoverPilot admin</h1>
-          <p className="text-xs text-slate-400">Enter the admin key (ADMIN_KEY on the server) to see the funnel view.</p>
-          <input
-            type="password"
-            value={keyInput}
-            onChange={(e) => setKeyInput(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && unlock()}
-            aria-label="Admin key"
-            className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm"
-            placeholder="Admin key"
-          />
-          <button type="button" onClick={unlock} className="w-full px-3 py-2 rounded-lg bg-[#582be8] hover:bg-[#481dd4] font-semibold text-sm">
-            Unlock
-          </button>
-          {error && error !== 'Unauthorized' && <p className="text-xs text-red-400">{error}</p>}
-          {error === 'Unauthorized' && <p className="text-xs text-red-400">Wrong key.</p>}
+      <main className="min-h-screen flex items-center justify-center bg-[#f8fafc] text-[#0f172a] px-4">
+        <div className="max-w-sm w-full space-y-4 text-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/velox-coverpilot-mark.png" alt="CoverPilot by Velox AI" className="w-16 h-16 mx-auto rounded-2xl shadow-lg" />
+          <div className="flex items-center justify-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <span className="size-1.5 rounded-full bg-[#DA291C]" />
+            <span>CoverPilot admin</span>
+          </div>
+          <div className="text-left space-y-3">
+            <p className="text-xs text-slate-500">Enter the admin key (ADMIN_KEY on the server) to see the funnel view.</p>
+            <input
+              type="password"
+              value={keyInput}
+              onChange={(e) => setKeyInput(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && unlock()}
+              aria-label="Admin key"
+              className="w-full px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-[#0f172a]"
+              placeholder="Admin key"
+            />
+            <button type="button" onClick={unlock} className="w-full px-3 py-2 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white font-semibold text-sm transition-colors">
+              Unlock
+            </button>
+            {error && error !== 'Unauthorized' && <p className="text-xs text-red-600">{error}</p>}
+            {error === 'Unauthorized' && <p className="text-xs text-red-600">Wrong key.</p>}
+          </div>
         </div>
       </main>
     );
@@ -113,17 +122,30 @@ export default function AdminPage() {
   const paymentRate = data && data.payment.submitted ? Math.round((data.payment.succeeded / data.payment.submitted) * 100) : null;
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white px-4 sm:px-8 py-6 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-lg font-bold">CoverPilot admin · funnel view</h1>
-        <div className="text-xs text-slate-400">
-          {error && <span className="text-red-400 mr-2">{error}</span>}
-          {updatedAt && <span>Updated {new Date(updatedAt).toLocaleTimeString()} · refreshes every 10s</span>}
+    <main className="min-h-screen bg-[#f8fafc] text-[#0f172a] px-4 sm:px-8 py-6 space-y-6">
+      <header className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
+        <div className="flex items-center gap-3">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/velox-coverpilot-mark.png" alt="CoverPilot by Velox AI" width={36} height={36} className="h-9 w-auto rounded-lg shadow-sm" />
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-base font-bold tracking-tight text-[#111827]">CoverPilot admin</span>
+              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-red-50 text-[#DA291C] border border-red-200">Funnel</span>
+            </div>
+            <p className="text-[11px] text-slate-500">Where customers are right now — no personal data.</p>
+          </div>
         </div>
-      </div>
+        <div className="flex items-center gap-4">
+          <a href="/admin/leads" className="text-xs font-semibold text-[#DA291C] hover:text-[#B91C1C] underline">Leads →</a>
+          <div className="text-xs text-slate-500">
+            {error && <span className="text-red-600 mr-2">{error}</span>}
+            {updatedAt && <span>Updated {new Date(updatedAt).toLocaleTimeString()} · refreshes every 10s</span>}
+          </div>
+        </div>
+      </header>
 
       {!data ? (
-        <p className="text-sm text-slate-400">Loading…</p>
+        <p className="text-sm text-slate-500">Loading…</p>
       ) : (
         <>
           <section className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
@@ -137,51 +159,51 @@ export default function AdminPage() {
               ['E-sign OTP → signed', esignRate !== null ? `${esignRate}% (${data.esign.signed}/${data.esign.otpSent})` : '—'],
               ['Payment conversion', paymentRate !== null ? `${paymentRate}% (${data.payment.succeeded}/${data.payment.submitted})` : '—'],
             ].map(([label, value]) => (
-              <div key={label as string} className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-                <div className="text-[11px] text-slate-400">{label}</div>
-                <div className="text-base font-bold tabular-nums">{value}</div>
+              <div key={label as string} className="p-3 rounded-xl bg-white border border-slate-200 shadow-sm">
+                <div className="text-[11px] text-slate-500">{label}</div>
+                <div className="text-base font-bold tabular-nums text-[#0f172a]">{value}</div>
               </div>
             ))}
           </section>
 
-          <section className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
-            <h2 className="text-sm font-bold">Funnel: sessions reaching each step</h2>
+          <section className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-2">
+            <h2 className="text-sm font-bold text-[#111827]">Funnel: sessions reaching each step</h2>
             {[1, 2, 3, 4, 5].map((n) => {
               const count = data.funnel[String(n)] ?? data.funnel[n] ?? 0;
               const pct = Math.round((count / maxFunnel) * 100);
               return (
                 <div key={n} className="flex items-center gap-2 text-xs">
-                  <span className="w-44 shrink-0 text-slate-300">
+                  <span className="w-44 shrink-0 text-slate-600">
                     Step {n}: {STEP_NAMES[n - 1]}
                   </span>
-                  <div className="flex-1 h-4 rounded bg-slate-800 overflow-hidden">
-                    <div className="h-full bg-[#582be8]" style={{ width: `${pct}%` }} />
+                  <div className="flex-1 h-4 rounded bg-slate-100 overflow-hidden">
+                    <div className="h-full bg-[#DA291C]" style={{ width: `${pct}%` }} />
                   </div>
-                  <span className="w-10 text-right tabular-nums">{count}</span>
+                  <span className="w-10 text-right tabular-nums text-[#0f172a]">{count}</span>
                 </div>
               );
             })}
           </section>
 
           <section className="grid sm:grid-cols-2 gap-4">
-            <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
-              <h2 className="text-sm font-bold mb-1">Event counts</h2>
+            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-1">
+              <h2 className="text-sm font-bold mb-1 text-[#111827]">Event counts</h2>
               {Object.entries(data.eventCounts)
                 .sort((a, b) => b[1] - a[1])
                 .map(([name, count]) => (
-                  <div key={name} className="flex justify-between text-xs text-slate-300">
+                  <div key={name} className="flex justify-between text-xs text-slate-600">
                     <span>{name}</span>
                     <span className="tabular-nums">{count}</span>
                   </div>
                 ))}
               {Object.keys(data.eventCounts).length === 0 && <p className="text-xs text-slate-500">No events yet.</p>}
             </div>
-            <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
-              <h2 className="text-sm font-bold mb-1">Language switches</h2>
+            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-1">
+              <h2 className="text-sm font-bold mb-1 text-[#111827]">Language switches</h2>
               {Object.entries(data.languageSwitches)
                 .sort((a, b) => b[1] - a[1])
                 .map(([lang, count]) => (
-                  <div key={lang} className="flex justify-between text-xs text-slate-300">
+                  <div key={lang} className="flex justify-between text-xs text-slate-600">
                     <span>{lang}</span>
                     <span className="tabular-nums">{count}</span>
                   </div>
@@ -190,11 +212,11 @@ export default function AdminPage() {
             </div>
           </section>
 
-          <section className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-            <h2 className="text-sm font-bold mb-2">Recent events</h2>
+          <section className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm">
+            <h2 className="text-sm font-bold mb-2 text-[#111827]">Recent events</h2>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="text-slate-400">
+                <thead className="text-slate-500">
                   <tr>
                     <th className="pr-3 pb-1">Time</th>
                     <th className="pr-3 pb-1">Session</th>
@@ -204,14 +226,14 @@ export default function AdminPage() {
                     <th className="pb-1">Meta</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800">
+                <tbody className="divide-y divide-slate-200">
                   {data.recent.slice(0, 50).map((e, i) => (
                     <tr key={`${e.ts}-${i}`}>
-                      <td className="pr-3 py-1 whitespace-nowrap text-slate-400">{new Date(e.ts).toLocaleTimeString()}</td>
+                      <td className="pr-3 py-1 whitespace-nowrap text-slate-500">{new Date(e.ts).toLocaleTimeString()}</td>
                       <td className="pr-3 py-1 font-mono text-slate-500">{e.sessionId.slice(0, 8)}</td>
-                      <td className="pr-3 py-1">{e.event}</td>
-                      <td className="pr-3 py-1">{e.step ?? ''}</td>
-                      <td className="pr-3 py-1">{e.lang ?? ''}</td>
+                      <td className="pr-3 py-1 text-[#0f172a]">{e.event}</td>
+                      <td className="pr-3 py-1 text-[#0f172a]">{e.step ?? ''}</td>
+                      <td className="pr-3 py-1 text-[#0f172a]">{e.lang ?? ''}</td>
                       <td className="py-1 font-mono text-slate-500">{e.meta ? JSON.stringify(e.meta) : ''}</td>
                     </tr>
                   ))}
