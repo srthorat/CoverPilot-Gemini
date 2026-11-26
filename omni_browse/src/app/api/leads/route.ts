@@ -27,9 +27,9 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const adminKey = process.env.ADMIN_KEY;
   if (!adminKey) return Response.json({ error: 'Admin view is disabled' }, { status: 404 });
-  const supplied = req.nextUrl.searchParams.get('key') || req.headers.get('x-admin-key') || '';
-  if (supplied !== adminKey) return Response.json({ error: 'Unauthorized' }, { status: 401 });
   const limited = guard(req, LIMITS.leads);
   if (limited) return limited;
+  const supplied = req.nextUrl.searchParams.get('key') || req.headers.get('x-admin-key') || '';
+  if (supplied !== adminKey) return Response.json({ error: 'Unauthorized' }, { status: 401 });
   return Response.json({ leads: getLeads() }, { headers: { 'Cache-Control': 'no-store' } });
 }

@@ -594,15 +594,23 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   // reliable "the page is actually going away" signal; the hidden-visibilitychange fallback catches mobile
   // Safari, which does not fire pagehide on every exit.
   useEffect(() => {
+    // pagehide and a hidden visibilitychange can both fire for the same tab close (Chrome does this): a
+    // plain closure variable, not state, latches so one hide-sequence reports once; it clears when the tab
+    // comes back, so the next hide is a fresh event. A plain variable (not a ref) is enough here because
+    // this effect runs once and the listeners it registers close over it for their whole lifetime.
+    let capturedThisHide = false;
     const captureIfOpen = () => {
+      if (capturedThisHide) return;
       const snap = leadSnapshotRef.current;
       if (snap.paid) return;
       if (!snap.name && !/^[6-9]\d{9}$/.test(snap.mobile)) return;
+      capturedThisHide = true;
       reportLead({ draftId: snap.draftId || undefined, name: snap.name, mobile: snap.mobile, step: snap.step, industry: snap.industry, lang: snap.lang });
       track('proposal_paused', { step: snap.step, lang: snap.lang, meta: { industry: snap.industry } });
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') captureIfOpen();
+      else capturedThisHide = false;
     };
     window.addEventListener('pagehide', captureIfOpen);
     document.addEventListener('visibilitychange', onVisibility);

@@ -22,7 +22,8 @@ export interface LeadRecord {
   convertedAt?: number;
 }
 
-const MAX_LEADS = 2000;
+const MAX_LEADS = 2000; // POST has no auth (only rate limiting), so a flood of fake leads could in principle
+// evict real ones at this cap — accepted at demo scale; a production deployment would want POST auth too.
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const DRAFT_ID = /^NXP-[A-HJKMNP-Z2-9]{8}$/;
@@ -77,7 +78,13 @@ function appendToDisk(r: LeadRecord): void {
     fs.mkdirSync(dir, { recursive: true });
     const p = filePath();
     const stat = fs.existsSync(p) ? fs.statSync(p) : null;
-    if (stat && stat.size > MAX_FILE_BYTES) fs.writeFileSync(p, ''); // simplest rotation: a demo needs recent history, not forever
+    if (stat && stat.size > MAX_FILE_BYTES) {
+      // Compact instead of truncating to empty: every current lead is already in the in-memory map, so
+      // rewrite the file from that (unlike telemetry-store.ts's anonymous event log, this file is the
+      // business's actual follow-up list — losing it all on rotation is a real loss, not an acceptable one).
+      const compacted = [...leads.values()].map((row) => JSON.stringify(row)).join('\n');
+      fs.writeFileSync(p, compacted ? `${compacted}\n` : '');
+    }
     fs.appendFileSync(p, `${JSON.stringify(r)}\n`);
   } catch (err) {
     console.error('[leads] disk write failed:', (err as Error)?.message || err);
@@ -111,6 +118,12 @@ export function recordLead(input: {
   const step = typeof input.step === 'number' && Number.isInteger(input.step) && input.step >= 1 && input.step <= 5 ? input.step : 1;
   const draftId = typeof input.draftId === 'string' && DRAFT_ID.test(input.draftId) ? input.draftId : existing?.draftId;
 
+  // The same draftId can end up on more than one row (e.g. a customer resumes in a new browser, which gets
+  // its own sessionId, then that new session is captured before paying). Once any row for this draftId has
+  // converted, the whole proposal is done — refuse a later capture under a different sessionId from quietly
+  // reopening it as a fresh, un-converted lead.
+  if (draftId && [...leads.values()].some((r) => r.draftId === draftId && r.status === 'converted')) return true;
+
   const record: LeadRecord = {
     sessionId,
     draftId,
@@ -137,17 +150,22 @@ export function markLeadStatus(input: { draftId?: unknown; status?: unknown }): 
   const draftId = typeof input.draftId === 'string' ? input.draftId : '';
   if (!DRAFT_ID.test(draftId)) return false;
   if (input.status !== 'resumed' && input.status !== 'converted') return false;
-  const existing = [...leads.values()].find((r) => r.draftId === draftId);
-  if (!existing || existing.status === 'converted') return true;
+  // A draftId can span more than one row (see recordLead's comment above) — update every non-converted row
+  // that carries it, not just the first found, so a resume-then-pay sequence across two sessions converts
+  // every row for that proposal instead of leaving a second one stuck open.
+  const matches = [...leads.values()].filter((r) => r.draftId === draftId);
+  if (matches.length === 0 || matches.some((r) => r.status === 'converted')) return true;
   const now = Date.now();
-  const record: LeadRecord = {
-    ...existing,
-    status: input.status,
-    resumedAt: input.status === 'resumed' ? now : existing.resumedAt,
-    convertedAt: input.status === 'converted' ? now : existing.convertedAt,
-  };
-  leads.set(record.sessionId, record);
-  appendToDisk(record);
+  for (const existing of matches) {
+    const record: LeadRecord = {
+      ...existing,
+      status: input.status,
+      resumedAt: input.status === 'resumed' ? now : existing.resumedAt,
+      convertedAt: input.status === 'converted' ? now : existing.convertedAt,
+    };
+    leads.set(record.sessionId, record);
+    appendToDisk(record);
+  }
   return true;
 }
 

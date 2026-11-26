@@ -56,3 +56,22 @@ test('converted is terminal: further recordLead and markLeadStatus calls cannot 
   assert.equal(after.status, 'converted');
   assert.equal(after.step, 2); // the post-conversion recordLead call was ignored entirely
 });
+
+test('a draftId that ends up on two session rows (resumed in a different browser) all convert together', () => {
+  recordLead({ sessionId: 's1', draftId: 'NXP-7KQ2M9XD', name: 'Priya Sharma', mobile: '9876543210', step: 1, industry: 'insurance', lang: 'en' });
+  markLeadStatus({ draftId: 'NXP-7KQ2M9XD', status: 'resumed' }); // row s1 -> resumed
+  recordLead({ sessionId: 's2', draftId: 'NXP-7KQ2M9XD', name: 'Priya Sharma', mobile: '9876543210', step: 3, industry: 'insurance', lang: 'en' }); // a hide-before-paying in the new session creates row s2
+  markLeadStatus({ draftId: 'NXP-7KQ2M9XD', status: 'converted' });
+  const rows = getLeads().filter((r) => r.draftId === 'NXP-7KQ2M9XD');
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((r) => r.status === 'converted'));
+});
+
+test('once any row for a draftId is converted, a later recordLead for that draftId under a new sessionId is refused', () => {
+  recordLead({ sessionId: 's1', draftId: 'NXP-7KQ2M9XD', name: 'Priya Sharma', mobile: '9876543210', step: 1, industry: 'insurance', lang: 'en' });
+  markLeadStatus({ draftId: 'NXP-7KQ2M9XD', status: 'converted' });
+  recordLead({ sessionId: 's2', draftId: 'NXP-7KQ2M9XD', name: 'Priya Sharma', mobile: '9876543210', step: 3, industry: 'insurance', lang: 'en' });
+  const rows = getLeads().filter((r) => r.draftId === 'NXP-7KQ2M9XD');
+  assert.equal(rows.length, 1); // the second recordLead call never created a row for s2
+  assert.equal(rows[0].status, 'converted');
+});
