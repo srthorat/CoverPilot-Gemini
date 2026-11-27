@@ -131,7 +131,7 @@ export default function AdminPage() {
           <div>
             <div className="flex items-center gap-2">
               <span className="text-base font-bold tracking-tight text-[#111827]">CoverPilot admin</span>
-              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-red-50 text-[#DA291C] border border-red-200">Funnel</span>
+              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-red-50 text-[#B91C1C] border border-red-200">Funnel</span>
             </div>
             <p className="text-[11px] text-slate-500">Where customers are right now — no personal data.</p>
           </div>

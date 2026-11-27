@@ -4000,7 +4000,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     <p className="mt-1 text-sm text-slate-300">
                       Review a proposed {industry === 'lending' ? 'loan agreement' : 'policy'} (this demo uses sample documents). Integrity Guardian explains it section by section, checks it against your application and the rules, and answers every question with page references.
                     </p>
-                    <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">{industry === 'lending' ? 'Review my loan agreement →' : 'Review my policy →'}</span>
+                    <span className="mt-3 inline-block text-sm font-semibold text-red-400">{industry === 'lending' ? 'Review my loan agreement →' : 'Review my policy →'}</span>
                   </button>
                 </div>
                 <div className="w-full max-w-3xl rounded-2xl border border-slate-200/80 bg-gradient-to-b from-slate-50 to-white p-5 text-center">
@@ -4044,7 +4044,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-x-2">
                 <span className="text-lg font-bold tracking-tight text-[#111827]">{industry === 'lending' ? 'Lendara' : 'NexaSure'}</span>
-                <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-red-50 text-[#DA291C] border border-red-200">
+                <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-red-50 text-[#B91C1C] border border-red-200">
                   {industry === 'lending' ? 'Personal Loan' : 'Life Flexi Shield'}</span>
               </div>
               <p className="text-[11px] text-slate-500 truncate max-w-[36rem]">{industry === 'lending' ? 'AI-first digital lending company · Demo product, not a real lender' : 'AI-first digital insurance company · Demo product, not a real insurer'}</p>
@@ -4542,7 +4542,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <button
                 onClick={connectCoBrowsingSession}
                 disabled={isConnecting}
-                className="px-4 py-1.5 rounded-lg bg-white hover:bg-red-50 text-[#DA291C] font-semibold text-xs transition-colors flex items-center gap-2"
+                className="px-4 py-1.5 rounded-lg bg-white hover:bg-red-50 text-[#B91C1C] font-semibold text-xs transition-colors flex items-center gap-2"
               >
                 <span>Accept and start co-browsing</span>
               </button>
@@ -5415,7 +5415,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                   </div>
                   <button
                     onClick={() => triggerFieldGuidance('card-critical-illness')}
-                    className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-[#DA291C] border border-red-200 transition-colors flex items-center gap-1"
+                    className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-[#B91C1C] border border-red-200 transition-colors flex items-center gap-1"
                   >
                     <span>Hear Rider Advice</span>
                   </button>
@@ -5787,7 +5787,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 <button
                   type="button"
                   onClick={() => triggerFieldGuidance('nomination-section')}
-                  className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-[#DA291C] border border-red-200 transition-colors flex items-center gap-1"
+                  className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-[#B91C1C] border border-red-200 transition-colors flex items-center gap-1"
                 >
                   <span>{industry === 'lending' ? 'Hear Co-Applicant Advice' : 'Hear Nomination Advice'}</span>
                 </button>
@@ -6042,7 +6042,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                           additionalNominees: [...prev.additionalNominees, { name: '', relation: 'Child', age: 5, share: 0 }].slice(0, 2),
                         }))
                       }
-                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-[#DA291C] hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-[#B91C1C] hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       + Add another nominee
                     </button>
@@ -6208,7 +6208,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 </div>
                 <button
                   onClick={() => triggerFieldGuidance('field-section-45')}
-                  className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-[#DA291C] border border-red-200 transition-colors flex items-center gap-1"
+                  className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-[#B91C1C] border border-red-200 transition-colors flex items-center gap-1"
                 >
                   <span>{industry === 'lending' ? 'Why declare this?' : 'Why declare health history?'}</span>
                 </button>
@@ -6776,7 +6776,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
                         {mode === 'guardian' ? 'Live voice & document review' : 'Live voice & form sync'}</span>
                     ) : (
-                      <span className="text-slate-400">Disconnected</span>
+                      <span className="text-slate-300">Disconnected</span>
                     )}
                   </p>
                 </div>
@@ -6810,7 +6810,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] transition-all"
             >
               <span className="font-bold text-white uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono-labels)' }}>Session controls</span>
-              <span className="flex items-center gap-2 text-slate-400">
+              <span className="flex items-center gap-2 text-slate-300">
                 <span className="truncate">
                   {selectedLanguage === 'en' ? 'English' : selectedLanguage === 'hi' ? 'हिंदी' : 'मराठी'} · {selectedVoicePersona.charAt(0).toUpperCase() + selectedVoicePersona.slice(1)}
                   {selectedLanguage === 'en' ? ` · ${englishAccent === 'us' ? 'US' : 'Indian'}` : ''}
@@ -7136,7 +7136,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
             <div className="flex flex-col flex-1 min-h-[90px]">
               <div className="flex items-center justify-between text-[11px] font-bold text-white pb-1.5 border-b border-white/10">
                 <span className="uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono-labels)' }}>Conversation Transcript</span>
-                <span className="text-[11px] font-normal text-slate-400" style={{ fontFamily: 'var(--font-mono-labels)' }}>{chatMessages.length} entries</span>
+                <span className="text-[11px] font-normal text-slate-300" style={{ fontFamily: 'var(--font-mono-labels)' }}>{chatMessages.length} entries</span>
               </div>
               
               <div ref={chatBottomRef} tabIndex={0} role="log" aria-label="Conversation with the agent" className="flex-1 min-h-0 overflow-y-auto space-y-2 py-2 pr-1 text-xs">
@@ -7151,7 +7151,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                         : 'bg-white/10 text-white ml-6 border border-white/10'
                     }`}
                   >
-                    <div className="flex justify-between text-[11px] text-slate-400 tabular-nums mb-1">
+                    <div className="flex justify-between text-[11px] text-slate-300 tabular-nums mb-1">
                       <span className="font-bold uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono-labels)' }}>
                         {msg.sender === 'agent' ? agentLabel(msg.role) : 'You'}
                         {msg.spoken === false ? ' · not spoken' : ''}
@@ -7648,7 +7648,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       setUserQuery(prompt);
                       processUserSpokenQuestion(prompt);
                     }}
-                    className="text-[11px] px-2.5 py-1 rounded-lg bg-white hover:bg-red-50 text-[#DA291C] border border-red-200 font-semibold transition-all"
+                    className="text-[11px] px-2.5 py-1 rounded-lg bg-white hover:bg-red-50 text-[#B91C1C] border border-red-200 font-semibold transition-all"
                   >
                      {prompt}
                   </button>
@@ -7734,7 +7734,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               ? 'Lendara · AI-first digital lending company · Demo product, not a real lender or offer'
               : 'NexaSure · AI-first digital insurance company · Demo product, not a real insurer or offer · Insurance is the subject matter of solicitation'}
           </span>
-          <span className="shrink-0 text-slate-400">Powered by {wording('providerName')}</span>
+          <span className="shrink-0 text-slate-300">Powered by {wording('providerName')}</span>
         </div>
       </footer>
 
