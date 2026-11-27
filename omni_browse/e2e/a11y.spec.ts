@@ -118,7 +118,12 @@ test('A11Y-03 The Resume session banner is announced, scannable and works from t
   await scan(page, 'Resume session banner');
   await page.getByTestId('idle-resume').focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByText(/Welcome back/).first()).toBeVisible({ timeout: 60_000 });
+  // No "Welcome back" text or speech on Vertex by design (InsuranceApp.tsx's connectCoBrowsingSession,
+  // changed 26 Nov 2026): asking the model to riff on a short resume line made it run past the reply
+  // cutoff, so Vertex resumes silently and lets the customer's next turn carry on. The banner going away
+  // plus the connection status switching back to live is what resuming actually looks like here.
+  await expect(banner).toHaveCount(0, { timeout: 60_000 });
+  await expect(page.getByText(/Live voice & form sync|Live voice & document review/)).toBeVisible({ timeout: 60_000 });
 });
 
 test('A11Y-04 The Confirm and Undo card is announced and can be used from the keyboard', async ({ page }) => {

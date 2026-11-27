@@ -375,7 +375,10 @@ test('AC-21 The live session ends after inactivity, and Resume session brings th
   await expect(page.getByText(/Session paused after 3 minutes of inactivity/).first()).toBeVisible();
   await closeTermsDrawer(); // the grace-period answer opens the terms drawer, which would cover the banner
   await page.getByTestId('idle-resume').click();
-  await expect(page.getByText(/Welcome back/).first()).toBeVisible({ timeout: 60_000 });
+  // No "Welcome back" text or speech on Vertex by design (InsuranceApp.tsx's connectCoBrowsingSession,
+  // changed 26 Nov 2026): it skips the spoken resume line and lets the next turn carry the conversation,
+  // which the question below proves end to end (the agent still has the earlier context).
+  await expect(page.getByTestId('idle-paused')).toHaveCount(0, { timeout: 60_000 });
   await page.waitForTimeout(4000);
   const reply = await ask('What did I ask you just before the pause?', (r) => /grace|premium|payment|days/i.test(r));
   expect(reply).toMatch(/grace|premium|payment|days/i);
