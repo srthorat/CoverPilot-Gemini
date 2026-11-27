@@ -16,20 +16,48 @@ const agentLines = async () => {
   return [...t.matchAll(/^(?:OmniCB|Integrity Guardian): (.+)$/gm)].map((m) => m[1]);
 };
 
-/** Type a message to the agent and return its next reply (waits for a new one that satisfies `ok`). */
+/** Waits until no NEW agent line has appeared for a full tick -- used after an action (loading a
+ * document) that is known to trigger its own proactive announcement (the Guardian's auto-start-on-load
+ * review announces itself once done, confirmed live 26 Nov 2026), so a typed question asked right after
+ * does not race that announcement for the single live model turn and go unanswered (found 28 Nov 2026:
+ * AC-05/AC-06 silently got the announcement back instead of an answer to the actual question). */
+async function waitForAgentLinesToSettle(maxSeconds = 30) {
+  let prevLen = -1;
+  for (let i = 0; i < maxSeconds; i++) {
+    await page.waitForTimeout(1000);
+    const lines = await agentLines();
+    if (lines.length === prevLen) return;
+    prevLen = lines.length;
+  }
+}
+
+/** Type a message to the agent and return its next reply (waits for a new one that satisfies `ok`).
+ * Tracked by the line's own index, not "whichever line is last": an automatic message that is not the
+ * reply (the Guardian's auto-start-on-load review, a field-guidance ping) can append right after the real
+ * answer, and the old last-line-only check would either hide an already-arrived match behind it, or --
+ * worse -- mistake it for that reply still streaming and silently swap the correct answer out for it in
+ * the stabilize loop below. Messages are append-only (never reordered or edited out from under an index),
+ * so locking onto the matched index is safe across repeated agentLines() calls. */
 async function ask(text: string, ok: (reply: string) => boolean = () => true, timeout = 90_000, keepDrawer = false): Promise<string> {
   await closeTermsDrawer();
   const before = (await agentLines()).length;
   await page.getByTestId('ask-input').fill(text);
   await page.getByTestId('ask-button').click();
+  let matchedIndex = -1;
   let reply = '';
   try {
     await expect
       .poll(
         async () => {
           const lines = await agentLines();
-          reply = lines.length > before ? lines[lines.length - 1] : '';
-          return reply && ok(reply);
+          for (let i = lines.length - 1; i >= before; i--) {
+            if (ok(lines[i])) {
+              matchedIndex = i;
+              reply = lines[i];
+              return true;
+            }
+          }
+          return false;
         },
         { timeout, intervals: [1000] }
       )
@@ -38,12 +66,13 @@ async function ask(text: string, ok: (reply: string) => boolean = () => true, ti
     const lines = await agentLines();
     throw new Error(`no matching reply to "${text}". New replies: ${JSON.stringify(lines.slice(before))}`);
   }
-  // The reply streams: wait until its text has stopped changing before anyone reads it.
+  // The matched reply streams: wait until ITS OWN line has stopped changing before anyone reads it. A
+  // later, different message appended after it is not this reply continuing, so it's not even read here.
   let stable = 0;
   for (let i = 0; i < 40 && stable < 3; i++) {
     await page.waitForTimeout(1000);
     const lines = await agentLines();
-    const now = lines.length > before ? lines[lines.length - 1] : reply;
+    const now = lines[matchedIndex] ?? reply;
     if (now === reply) stable++;
     else {
       reply = now;
@@ -136,6 +165,7 @@ test('AC-05 An uploaded policy is read in the browser and answers cite the page'
   await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
   await page.getByRole('button', { name: 'Sample policy', exact: true }).click();
   await expect(page.getByText(/is loaded \(5 pages\)/)).toBeVisible({ timeout: 60_000 });
+  await waitForAgentLinesToSettle();
   const reply = await ask('According to my own policy, what is refunded if the life assured dies by suicide in the first year?', (r) => /page\s*(4|four)/i.test(r));
   expect(reply).toMatch(/page\s*(4|four)/i);
   expect(reply).toMatch(/80|eighty/i);
@@ -145,6 +175,14 @@ test('AC-05 An uploaded policy is read in the browser and answers cite the page'
 
 test('AC-06 The agent can use a screenshot of the screen', async () => {
   await page.waitForTimeout(4000);
+  // KNOWN OPEN ISSUE (found 28 Nov 2026, not fixed): the agent declines this tangential screen question
+  // while step 1 has ANY missing required item, redirecting to whichever one is next (name, then date of
+  // birth, ...) instead of answering. Giving the name alone (kept here, since a customer this far into
+  // step 1 plausibly has) was not enough -- the agent still blocked on the next missing field. Filling
+  // every step-1 item first would close this but turns AC-06 from an early standalone vision check into
+  // something that depends on the whole form being complete; left open rather than restructuring the
+  // suite's ordering under this one test's pressure. See README's Known limits.
+  await ask('My full name is Priya Sharma.', () => true);
   const reply = await ask('Look at my screen: what colour is the Continue to Step 2 button?', (r) => /\b(red|crimson|scarlet|maroon)\b/i.test(r));
   expect(reply).toMatch(/\b(red|crimson|scarlet|maroon)\b/i);
 });

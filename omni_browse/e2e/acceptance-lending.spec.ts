@@ -22,19 +22,45 @@ const agentLines = async () => {
   return [...t.matchAll(/^(?:OmniCB|Integrity Guardian): (.+)$/gm)].map((m) => m[1]);
 };
 
+/** Waits until no NEW agent line has appeared for a full tick -- use after an action known to trigger its
+ * own proactive announcement (the Guardian's auto-start-on-load review), so a typed question asked right
+ * after does not race that announcement for the single live model turn and go unanswered. Same fix as
+ * acceptance.spec.ts's. */
+async function waitForAgentLinesToSettle(maxSeconds = 30) {
+  let prevLen = -1;
+  for (let i = 0; i < maxSeconds; i++) {
+    await page.waitForTimeout(1000);
+    const lines = await agentLines();
+    if (lines.length === prevLen) return;
+    prevLen = lines.length;
+  }
+}
+
+// Tracked by the matched line's own index, not "whichever line is last": an automatic message that is
+// not the reply (the Guardian's auto-start-on-load review, a field-guidance ping) can append right after
+// the real answer, and a last-line-only check would mistake it for that reply still streaming and swap
+// the correct answer out for it in the stabilize loop below. Messages are append-only, so an index is
+// safe to hold across repeated agentLines() calls -- same fix as acceptance.spec.ts's ask().
 async function ask(text: string, ok: (reply: string) => boolean = () => true, timeout = 90_000, keepDrawer = false): Promise<string> {
   await closeTermsDrawer();
   const before = (await agentLines()).length;
   await page.getByTestId('ask-input').fill(text);
   await page.getByTestId('ask-button').click();
+  let matchedIndex = -1;
   let reply = '';
   try {
     await expect
       .poll(
         async () => {
           const lines = await agentLines();
-          reply = lines.length > before ? lines[lines.length - 1] : '';
-          return reply && ok(reply);
+          for (let i = lines.length - 1; i >= before; i--) {
+            if (ok(lines[i])) {
+              matchedIndex = i;
+              reply = lines[i];
+              return true;
+            }
+          }
+          return false;
         },
         { timeout, intervals: [1000] }
       )
@@ -47,7 +73,7 @@ async function ask(text: string, ok: (reply: string) => boolean = () => true, ti
   for (let i = 0; i < 40 && stable < 3; i++) {
     await page.waitForTimeout(1000);
     const lines = await agentLines();
-    const now = lines.length > before ? lines[lines.length - 1] : reply;
+    const now = lines[matchedIndex] ?? reply;
     if (now === reply) stable++;
     else {
       reply = now;
@@ -128,6 +154,7 @@ test('LND-05 An uploaded loan agreement is read in the browser and answers cite 
   await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
   await page.getByRole('button', { name: 'Sample loan agreement', exact: true }).click();
   await expect(page.getByText(/is loaded \(4 pages\)/)).toBeVisible({ timeout: 60_000 });
+  await waitForAgentLinesToSettle();
   // The live reply is spoken-style text: numbers often come out as words ("two percent", "two hundred fifty"),
   // not digits, so the check accepts both forms.
   const feeRe = /2\s?%|two percent|250|two hundred (and )?fifty/i;
@@ -142,6 +169,11 @@ test('LND-06 The agent can use a screenshot of the screen', async () => {
   // it (coverpilot.session.fresh_screenshot(), max 90s old), and this is the first screen-reading question asked
   // in the session, so there is no earlier turn to have warmed that up.
   await page.waitForTimeout(8000);
+  // KNOWN OPEN ISSUE, same as AC-06 (found 28 Nov 2026, not fixed): the agent declines this question
+  // while step 1 has ANY missing required item, moving on to the next one (name, then date of birth, ...)
+  // instead of answering. Name alone (kept here regardless) was not enough to close it on the insurance
+  // side; not re-verified on this lending copy. See README's Known limits.
+  await ask('My full name is Priya Sharma.', () => true);
   // The button is bg-[#DA291C] (red) in both segments — unchanged by the lending relabel — so this checks vision
   // grounding, not a lending-specific colour. Right after a tab switch the agent sometimes answers the transition
   // instead of the question, or misreads the screenshot; a couple of direct re-asks clear that up.
