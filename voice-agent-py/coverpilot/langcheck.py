@@ -106,12 +106,18 @@ def guess_language(text: str) -> str:
 
 
 def check_reply(text: str, expected: str) -> tuple[bool, str]:
-    """(ok, why). A reply passes when it is mostly Devanagari and the other language's words do not outnumber the expected one's."""
+    """(ok, why). expected is 'hi', 'mr' or 'en'. For Hindi/Marathi a reply passes when it is mostly Devanagari and
+    the other language's words do not outnumber the expected one's. For English (the Gemini Live model has been
+    seen to drift into Hindi on its own even with an English screen and an English system prompt and language
+    config -- live 26 Nov 2026, no Devanagari anywhere in the triggering customer turn) a reply passes when it is
+    NOT mostly Devanagari; the same MIN_SHARE line is used in both directions."""
     t = text.strip()
     letters = len(_DEVANAGARI.findall(t)) + len(_LATIN.findall(t))
     if letters < MIN_LETTERS:
         return True, "too short to judge"
     share = devanagari_share(t)
+    if expected == "en":
+        return (True, "ok") if share < MIN_SHARE else (False, f"script {round(share * 100)}% Devanagari")
     if share < MIN_SHARE:
         return False, f"script {round(share * 100)}% Devanagari"
     guess = guess_language(t)
@@ -123,14 +129,12 @@ def check_reply(text: str, expected: str) -> tuple[bool, str]:
 def expected_reply_language(screen_lang: str, user_text: str) -> str | None:
     """Which Indian language the answer must be in, or None when no check applies.
 
-    On a Hindi or Marathi screen the screen language always decides: it is an explicit choice, it also steers the speech
-    recogniser, and the recogniser sometimes writes a Marathi sentence with Hindi words (measured), so the words heard
-    must not flip the language of the answer. A customer who wants the other language switches the language button.
-    Devanagari on an English screen is answered in the language it is in (Hindi when unclear). English text on an
-    English screen has no requirement."""
-    if screen_lang in ("hi", "mr"):
-        return screen_lang
-    if _DEVANAGARI.search(user_text):
-        hi, mr = marker_counts(user_text)
-        return "mr" if mr > hi else "hi"
-    return None
+    The screen language is the only signal (changed 26 Nov 2026): this used to also answer in Hindi or Marathi
+    whenever the recognised text contained Devanagari, even on an English screen -- a customer on an English
+    screen had a reply come back entirely in Marathi with no visible reason, since the only signal (a stray
+    Devanagari word or an ASR quirk in the transcript) is invisible on screen. On a Hindi or Marathi screen the
+    screen language still always decides (it is an explicit choice, it also steers the speech recogniser, and
+    the recogniser sometimes writes a Marathi sentence with Hindi words -- measured -- so the words heard must
+    not flip the language of the answer); a customer who wants the other language switches the language button.
+    `user_text` is accepted for call-site compatibility but no longer consulted."""
+    return screen_lang if screen_lang in ("hi", "mr") else None

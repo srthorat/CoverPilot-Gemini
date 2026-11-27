@@ -503,6 +503,12 @@ export class VoiceAgentClient {
     this.send('policy_doc_clear', {});
   }
 
+  // Tells the agent its own async review (runGuardian in InsuranceApp.tsx) just finished, so it can
+  // proactively announce the result instead of the customer having to ask whether it ran at all.
+  sendGuardianReviewReady(issues: number, sections: number) {
+    this.send('guardian_review_ready', { issues, sections });
+  }
+
   // Which agent answers: the co-browsing agent builds the application, Integrity Guardian reviews a policy.
   setMode(mode: 'cobrowse' | 'guardian') {
     this.send('set_mode', { mode });

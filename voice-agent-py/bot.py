@@ -95,7 +95,6 @@ from coverpilot.session import (
     voice_for,
 )
 from coverpilot.vertex import (
-    cut_live_reply,
     reset_live_response,
     vertex_text_call,
     prepare_live_credentials,
@@ -105,6 +104,7 @@ from coverpilot.vertex import (
     convey_note,
     gemini_language_for,
     gemini_voice_for,
+    guardian_review_ready_note,
     language_note,
     retry_in_language_note,
     say_note,
@@ -442,7 +442,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
 
     # None entries (stt, tts and ack on Vertex) are simply left out of the pipeline.
     # Ends a Live reply whose audio stopped without turn_complete, and cuts one that runs past the time limit.
-    guard = LiveTurnGuard(on_runaway=lambda: cut_live_reply(llm), on_release=lambda: reset_live_response(llm)) if vertex else None
+    guard = LiveTurnGuard(on_release=lambda: reset_live_response(llm)) if vertex else None
     stages = [transport.input(), rtvi, stt, aggregators.user(), injector, ack, llm, guard, actions, verifier, tts, transport.output(), aggregators.assistant()]
     pipeline = Pipeline([p for p in stages if p is not None])
     task = PipelineTask(
@@ -517,15 +517,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
         (no prior context, nothing unusual about the turn) still cut off mid-word under say_note's verbatim
         mandate. convey_note asks for the same information as an open request instead, the way every other reply
         in this conversation already works, rather than fighting the model's own turn-taking with "recite this
-        exactly".
-
-        Greetings no longer get a tighter runaway cap than any other reply (removed 26 Nov 2026): the system
-        prompt's own 35-word reply budget can genuinely take 12-18s to speak at a natural pace, and the 12s cap
-        this used to set (guard.expect_short_reply(12.0)) was cutting off ordinary, non-runaway greetings for
-        exactly that reason -- confirmed live twice in one session. It existed for a real but rarer failure (16
-        Nov 2026: a welcome-back line, sent alongside rich prior-turn context, ran the full 40s default before
-        being cut, leaving the customer with nothing meanwhile); the default 40s budget every other turn already
-        uses safely is the simpler, correct trade against a cap that was firing on normal replies."""
+        exactly"."""
         if vertex:
             await send_to_model((convey_note if greeting or natural else say_note)(text[:1200]))
         else:
@@ -635,6 +627,13 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments | None 
                         session.policy_chunks.pop(next(iter(session.policy_chunks)))
             elif kind == "policy_doc_clear":
                 session.policy_doc, session.policy_name = None, ""
+            elif kind == "guardian_review_ready":
+                # The client's own async /api/guardian call just finished (see loadGuardianDoc/runGuardian in
+                # InsuranceApp.tsx); only relevant while this session is actually playing Guardian.
+                if vertex and session.role == "guardian":
+                    n_issues = int(data.get("issues") or 0)
+                    n_sections = int(data.get("sections") or 0)
+                    await send_to_model(guardian_review_ready_note(n_issues, n_sections))
             elif kind == "interrupt":
                 await task.queue_frames([InterruptionWorkerFrame()])
             elif kind == "text":

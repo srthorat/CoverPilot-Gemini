@@ -51,6 +51,16 @@ def test_very_short_text_is_never_judged():
     assert check_reply("", "mr")[0] is True
 
 
+def test_english_expected_fails_a_reply_that_drifted_into_hindi_or_marathi():
+    assert check_reply(HINDI, "en") == (False, "script 100% Devanagari")
+    assert check_reply(MARATHI, "en") == (False, "script 100% Devanagari")
+
+
+def test_english_expected_passes_an_english_reply_with_product_words():
+    assert check_reply("The grace period is thirty days for you.", "en")[0] is True
+    assert check_reply("hospital cash rider details अभी निकाल रहा हूँ।", "en")[0] is False
+
+
 @pytest.mark.parametrize(
     "screen, text, expected",
     [
@@ -63,8 +73,11 @@ def test_very_short_text_is_never_judged():
         ("mr", "आप मुझे बताइए और यह नहीं है", "mr"),
         ("mr", "नॉमिनी कौन हो सकता हो?", "mr"),
         ("en", "What is the grace period?", None),
-        ("en", "ग्रेस पीरियड कितना है", "hi"),
-        ("en", "ग्रेस पीरियड किती आहे आणि तुम्ही सांगा", "mr"),
+        # An English screen never requires a particular reply language, even with Devanagari in the
+        # transcript (changed 26 Nov 2026: this used to answer in Hindi/Marathi here, which looked like an
+        # unexplained automatic language switch to a customer whose screen stayed on English).
+        ("en", "ग्रेस पीरियड कितना है", None),
+        ("en", "ग्रेस पीरियड किती आहे आणि तुम्ही सांगा", None),
     ],
 )
 def test_expected_reply_language(screen, text, expected):
@@ -89,10 +102,13 @@ MARATHI_QUESTIONS = [
 ]
 
 
-def test_every_test_question_is_recognised_on_an_english_screen():
-    wrong = [q for q in HINDI_QUESTIONS if expected_reply_language("en", q) != "hi"]
-    wrong += [q for q in MARATHI_QUESTIONS if expected_reply_language("en", q) != "mr"]
-    assert wrong == []
+def test_an_english_screen_never_requires_a_reply_language_even_for_devanagari_questions():
+    # Confirms the 26 Nov 2026 change: a customer on an English screen keeps getting English, regardless of
+    # Devanagari words in what the recogniser wrote for them -- no more unexplained auto-switch to Hindi or
+    # Marathi. (Both question lists exist for test_every_test_question_keeps_its_own_screen_language below,
+    # which still covers the hi/mr-screen passthrough that this change does not touch.)
+    assert all(expected_reply_language("en", q) is None for q in HINDI_QUESTIONS)
+    assert all(expected_reply_language("en", q) is None for q in MARATHI_QUESTIONS)
 
 
 def test_every_test_question_keeps_its_own_screen_language():

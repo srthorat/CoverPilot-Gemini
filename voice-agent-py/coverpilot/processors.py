@@ -313,16 +313,21 @@ class ActionMarkerFilter(FrameProcessor):
         elif isinstance(frame, LLMFullResponseEndFrame):
             await self._drain(final=True)
             await self._release_hold(force=True)
-            if not self._strict_language and self._session.reply_lang in ("hi", "mr") and self._spoken.strip():
-                ok, why = check_reply(self._spoken, self._session.reply_lang)
+            if not self._strict_language and self._spoken.strip():
+                # reply_lang is None on an English screen (expected_reply_language only names hi/mr); check_reply
+                # treats that as "en" and fails a reply that drifted into Devanagari on its own -- live 26 Nov 2026,
+                # Integrity Guardian answered fully in Hindi on an English screen with an English system prompt and
+                # language config, so this direction needs the same retry net the hi/mr direction already had.
+                expected = self._session.reply_lang or "en"
+                ok, why = check_reply(self._spoken, expected)
                 if not ok and self._on_language_retry is not None and self._session.retries_done < 1:
                     # The Live model already spoke this answer, so it cannot be dropped; ask it once to say it again in
                     # the customer's language (bot.py sends the note), the way the Meta path re-runs a wrong draft.
                     self._session.retries_done += 1
-                    logger.warning(f"[language] answer not in {self._session.reply_lang} ({why}); asking for it again in that language")
+                    logger.warning(f"[language] answer not in {expected} ({why}); asking for it again in that language")
                     await self._on_language_retry()
                 elif not ok:
-                    logger.warning(f"[language] answer not in {self._session.reply_lang} ({why}); monitor only on this provider")
+                    logger.warning(f"[language] answer not in {expected} ({why}); monitor only on this provider")
             if (
                 self._on_false_claim is not None
                 and self._session.retries_done < 1
@@ -653,43 +658,25 @@ class LiveTurnGuard(FrameProcessor):
     TTSStoppedFrame itself, which releases the transport and the aggregator. A real TTSStoppedFrame arriving later is
     harmless (the transport ignores a stop while not speaking)."""
 
-    def __init__(self, *, silence_s: float = 5.0, max_reply_s: float = 40.0, on_runaway: Callable[[], Awaitable[None]] | None = None, on_release: Callable[[], Awaitable[None]] | None = None, **kwargs: Any) -> None:
+    def __init__(self, *, silence_s: float = 5.0, on_release: Callable[[], Awaitable[None]] | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._silence_s = silence_s
         self._on_release = on_release  # resets the Live service's 'responding' flag so the next reply gets a start frame
-        self._max_reply_s = max_reply_s
-        self._next_max_reply_s: float | None = None  # one-shot override, consumed when the next reply starts
-        self._current_max_reply_s = max_reply_s
-        self._on_runaway = on_runaway
         self._speaking = False
         self._last_audio = 0.0
-        self._reply_started = 0.0
-        self._cut_sent = False
         self._task: asyncio.Task | None = None
         self.released = 0  # how many turns this guard had to end (tests, logs)
-        self.cut = 0  # how many replies it asked the model to stop
 
     @property
     def speaking(self) -> bool:
         """True while reply audio is flowing and the turn has not completed (bot.py drops a late greeting on it)."""
         return self._speaking
 
-    def expect_short_reply(self, max_s: float) -> None:
-        """A scripted line (a greeting, a judge's rejection reason) is a few seconds of audio, never minutes: the
-        caller knows this before asking the model to say it, so the next reply gets a tighter runaway limit than an
-        open-ended conversational one. One-shot: consumed when that reply's first audio frame arrives."""
-        self._next_max_reply_s = max_s
-
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         if isinstance(frame, TTSAudioRawFrame):
             now = time.monotonic()
-            if not self._speaking:
-                self._speaking = True
-                self._reply_started = now
-                self._cut_sent = False
-                self._current_max_reply_s = self._next_max_reply_s if self._next_max_reply_s is not None else self._max_reply_s
-                self._next_max_reply_s = None
+            self._speaking = True
             self._last_audio = now
             if self._task is None or self._task.done():
                 self._task = asyncio.get_running_loop().create_task(self._watch())
@@ -700,14 +687,7 @@ class LiveTurnGuard(FrameProcessor):
     async def _watch(self) -> None:
         while self._speaking:
             now = time.monotonic()
-            if self._on_runaway is not None and not self._cut_sent and now - self._reply_started >= self._current_max_reply_s:
-                # The model is still streaming after the time limit (a reply that never ends): ask it to stop. The
-                # server answers with turn_complete, which ends the turn through the normal path.
-                self._cut_sent = True
-                self.cut += 1
-                logger.warning(f"[live] reply still streaming after {self._current_max_reply_s:.0f}s; asking the model to stop")
-                await self._on_runaway()
-            remaining = min(self._silence_s - (now - self._last_audio), max(0.1, self._current_max_reply_s - (now - self._reply_started)) if not self._cut_sent else self._silence_s)
+            remaining = self._silence_s - (now - self._last_audio)
             if remaining > 0:
                 await asyncio.sleep(remaining)
                 continue

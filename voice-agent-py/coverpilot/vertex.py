@@ -53,7 +53,12 @@ ACTION_TYPES = FORM_ACTION_TYPES + ("navigate", "ui", "escalate")
 
 COBROWSE_UI_ACTIONS = ("open_terms", "close_terms", "pause_proposal", "open_guardian", "scan_sample_document")
 SAMPLE_DOCUMENT_TYPES = ("pan", "aadhaar", "salary-slip")
-GUARDIAN_UI_ACTIONS = ("guardian_next", "guardian_prev", "guardian_section", "open_cobrowse")
+GUARDIAN_UI_ACTIONS = ("guardian_next", "guardian_prev", "guardian_section", "open_cobrowse", "load_sample_document")
+# "sample" is the clean document, "issues" the one with planted problems for the review to find (added 26 Nov
+# 2026: Guardian previously had no way to load a document for the customer at all -- they had to click it
+# themselves, and a customer who had already asked for the review by voice then asked "you need to run the
+# Integrity Guardian, right?" because nothing had actually happened on their request).
+GUARDIAN_SAMPLE_DOCUMENT_TYPES = ("sample", "issues")
 ESCALATE_REASONS = ("medical", "override", "other")
 
 # Persona voices on Gemini: the same names the Google Cloud TTS voices carry (Chirp3-HD-<name>).
@@ -167,7 +172,7 @@ def cobrowse_tools() -> list[FunctionSchema]:
             ),
             properties={
                 "action": _str("The UI action", COBROWSE_UI_ACTIONS),
-                "clause": {"type": "integer", "description": "Clause 1 to 8 for open_terms"},
+                "clause": {"type": "integer", "description": "Clause for open_terms: 1 to 9 on insurance (9 is nomination and the MWPA trust), 1 to 8 on lending -- see the system prompt for what each number means"},
                 "docType": _str("Sample document type for scan_sample_document", SAMPLE_DOCUMENT_TYPES),
             },
             required=["action"],
@@ -204,8 +209,12 @@ def guardian_tools() -> list[FunctionSchema]:
         ),
         FunctionSchema(
             name="ui",
-            description="Move through the review sections (guardian_next, guardian_prev, guardian_section with a section number) or hand back to the co-browse agent (open_cobrowse).",
-            properties={"action": _str("The UI action", GUARDIAN_UI_ACTIONS), "section": {"type": "integer", "description": "Section number for guardian_section"}},
+            description="Move through the review sections (guardian_next, guardian_prev, guardian_section with a section number), hand back to the co-browse agent (open_cobrowse), or load a sample document to review for the customer (load_sample_document with docType 'sample' or 'issues') when they ask you to load or review one and have not already loaded their own file. You cannot do this for their own uploaded file; tell them to click it themselves instead.",
+            properties={
+                "action": _str("The UI action", GUARDIAN_UI_ACTIONS),
+                "section": {"type": "integer", "description": "Section number for guardian_section"},
+                "docType": _str("Sample document type for load_sample_document", GUARDIAN_SAMPLE_DOCUMENT_TYPES),
+            },
             required=["action"],
         ),
         FunctionSchema(
@@ -399,9 +408,27 @@ class VertexToolHandlers:
         if name == "scan_sample_document":
             doc_type = params.arguments.get("docType")
             act["docType"] = doc_type if doc_type in SAMPLE_DOCUMENT_TYPES else "pan"
+        elif name == "load_sample_document":
+            doc_type = params.arguments.get("docType")
+            act["docType"] = doc_type if doc_type in GUARDIAN_SAMPLE_DOCUMENT_TYPES else "sample"
         target = "drawer-terms-conditions" if name == "open_terms" else None
         action = {"targetElementId": target, "actionTitle": f"UI: {name}", "fieldAction": act, "fieldActions": [act], "escalate": None}
-        await params.result_callback(await self._dispatch(action, params))
+        result = await self._dispatch(action, params)
+        # guardian_next/prev always came back "ok: true" even when already at the first or last section --
+        # the frontend silently clamps there (openGuardianSection), so the model kept saying "I have moved to
+        # the next section" turn after turn with nothing actually changing: confirmed live 26 Nov 2026 (a real
+        # lending review session, "Please let me know if you have any specific questions" repeated 4 times
+        # verbatim while the customer kept asking to continue). Check the boundary from the screen state the
+        # frontend already sends (guardian.currentSection, guardian.sections) and say so plainly instead.
+        guardian = (self._session.screen_state or {}).get("guardian") or {}
+        current = guardian.get("currentSection")
+        total = len(guardian.get("sections") or [])
+        if result.get("ok") and name in ("guardian_next", "guardian_prev") and isinstance(current, int) and total:
+            at_end = name == "guardian_next" and current >= total
+            at_start = name == "guardian_prev" and current <= 1
+            if at_end or at_start:
+                result = {**result, "note": "Already at the " + ("last" if at_end else "first") + " section -- nothing moved. Tell the customer there is no further section in that direction; do not say you moved."}
+        await params.result_callback(result)
 
     async def escalate(self, params: Any) -> None:
         reason = params.arguments.get("reason")
@@ -560,6 +587,19 @@ def convey_note(text: str) -> LLMMessagesAppendFrame:
     )
 
 
+def guardian_review_ready_note(n_issues: int, n_sections: int) -> LLMMessagesAppendFrame:
+    """The client-side async review (/api/guardian) the customer asked for just finished; tell them proactively
+    instead of leaving them to wonder or ask -- confirmed live 26 Nov 2026: a customer who had already asked
+    for the review by voice still asked "you need to run the Integrity Guardian, right?" because nothing told
+    them it had already run. Sent once, right when the review completes, independent of the customer's next turn."""
+    issue_phrase = "no possible issues" if n_issues == 0 else f"{n_issues} possible issue{'s' if n_issues != 1 else ''}"
+    return note_frame(
+        f"The review of the document just finished: {n_sections} section{'s' if n_sections != 1 else ''}, "
+        f"{issue_phrase} flagged. Proactively tell the customer the review is ready, briefly say what you "
+        "found, and ask if they would like you to walk through it section by section."
+    )
+
+
 def language_note(lang: str) -> LLMMessagesAppendFrame:
     name = {"en": "English", "hi": "Hindi", "mr": "Marathi"}.get(lang, "English")
     return note_frame(f"The customer switched the screen language to {name}. From now on answer only in {name}. Acknowledge in one short sentence in {name}.")
@@ -676,11 +716,19 @@ def typed_text_messages(s: SessionState, text: str) -> list[dict[str, Any]]:
 def seed_messages(s: SessionState, system: str) -> list[dict[str, Any]]:
     """The initial context of a Live session: the system prompt, then (as one application note) what the Meta path
     puts in its prompt tail: remembered facts about the customer and the turns before a pause. The Live service seeds
-    the session with these on connect, without running the model (inference_on_context_initialization=False)."""
+    the session with these on connect, without running the model (inference_on_context_initialization=False).
+
+    Live 26 Nov 2026: a memory summary saying the customer "has agreed to continue in Hindi" (true of an earlier
+    session) made a Guardian greeting come out in Hindi on a screen that was, this time, set to English -- the
+    screen language is the only thing that is ever allowed to decide reply language (see expected_reply_language),
+    so a trailing line makes that explicit whenever this note carries history that might otherwise read as a fresh
+    instruction."""
     messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
     tail = [t for t in (getattr(s, "memory_text", "") or "", s.prior_turns_text or "") if t]
     if tail:
-        messages.append({"role": "user", "content": NOTE_PREFIX + "\n\n".join(tail)})
+        note = "\n\n".join(tail)
+        note += "\n\nThis is background only, from an earlier session or an earlier point in this one. It never sets the reply language, whatever it says about language: always follow the LANGUAGE line above instead."
+        messages.append({"role": "user", "content": NOTE_PREFIX + note})
     return messages
 
 
@@ -747,18 +795,6 @@ async def prepare_live_credentials(settings: Any) -> Any:
     if not getattr(creds, "valid", False) or expiring_soon:
         await asyncio.to_thread(creds.refresh, Request())
     return creds
-
-
-async def cut_live_reply(llm: Any) -> None:
-    """Stop a Live reply that is running away. Completing an (empty) client turn makes the server interrupt the
-    generation in progress and send turn_complete, which releases the pipeline (the same path a barge-in takes)."""
-    session = getattr(llm, "_session", None)
-    if session is None or getattr(llm, "_disconnecting", False):
-        return
-    try:
-        await session.send_client_content(turn_complete=True)
-    except Exception as e:  # the session may be closing; the guard has already ended the turn locally
-        logger.warning(f"[live] could not cut the running reply: {type(e).__name__}: {e}")
 
 
 async def reset_live_response(llm: Any) -> None:

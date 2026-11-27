@@ -24,6 +24,7 @@ from coverpilot.vertex import (
     declared_action_types,
     gemini_language_for,
     gemini_voice_for,
+    guardian_review_ready_note,
     guardian_tools,
     language_note,
     live_service_class,
@@ -154,6 +155,73 @@ def test_the_guardian_cannot_apply_form_actions_and_has_its_own_ui_set():
     p = _Params({"action": "guardian_section", "section": 3}, pushed)
     asyncio.run(h.ui(p))
     assert p.results[0]["ok"] is True and pushed[-1].data["fieldAction"] == {"type": "ui", "action": "guardian_section", "section": 3}
+
+
+def test_guardian_next_past_the_last_section_says_so_instead_of_claiming_to_have_moved():
+    # Confirmed live 26 Nov 2026: guardian_next always came back ok:true even already at the last section
+    # (the frontend silently clamps there), so the model kept saying "I have moved to the next section" turn
+    # after turn with nothing changing. The dispatch now checks the screen state's own guardian.currentSection
+    # against guardian.sections and says so plainly when a guardian_next/prev would not actually move.
+    session = SessionState()
+    session.role = "guardian"
+    session.screen_state = {"guardian": {"currentSection": 4, "sections": ["1. A", "2. B", "3. C", "4. D"]}}
+    pushed = []
+    h = _handlers(session)
+    p = _Params({"action": "guardian_next"}, pushed)
+    asyncio.run(h.ui(p))
+    assert p.results[0]["ok"] is True  # the tool call itself still succeeds, pushed to the frontend as usual
+    assert "last section" in p.results[0]["note"] and "nothing moved" in p.results[0]["note"]
+    assert pushed[-1].data["fieldAction"] == {"type": "ui", "action": "guardian_next"}
+
+    # guardian_prev past the first section gets the matching note.
+    session.screen_state = {"guardian": {"currentSection": 1, "sections": ["1. A", "2. B"]}}
+    p = _Params({"action": "guardian_prev"}, pushed)
+    asyncio.run(h.ui(p))
+    assert "first section" in p.results[0]["note"] and "nothing moved" in p.results[0]["note"]
+
+    # Mid-review, guardian_next keeps the normal dispatch note (no boundary note).
+    session.screen_state = {"guardian": {"currentSection": 2, "sections": ["1. A", "2. B", "3. C"]}}
+    p = _Params({"action": "guardian_next"}, pushed)
+    asyncio.run(h.ui(p))
+    assert "nothing moved" not in p.results[0]["note"]
+
+
+def test_guardian_can_load_a_sample_document_and_invalid_doctype_defaults_to_sample():
+    # Added 26 Nov 2026: Guardian previously had no way to load a document for the customer at all.
+    session = SessionState()
+    session.role = "guardian"
+    pushed = []
+    h = _handlers(session)
+    p = _Params({"action": "load_sample_document", "docType": "issues"}, pushed)
+    asyncio.run(h.ui(p))
+    assert p.results[0]["ok"] is True
+    assert pushed[-1].data["fieldAction"] == {"type": "ui", "action": "load_sample_document", "docType": "issues"}
+
+    p = _Params({"action": "load_sample_document", "docType": "bogus"}, pushed)
+    asyncio.run(h.ui(p))
+    assert pushed[-1].data["fieldAction"]["docType"] == "sample"
+
+    # cobrowse cannot call it: it is a guardian-only action.
+    session2 = SessionState()
+    h2 = _handlers(session2)
+    p = _Params({"action": "load_sample_document"}, [])
+    asyncio.run(h2.ui(p))
+    assert p.results[0]["ok"] is False
+
+
+def test_guardian_review_ready_note_reports_the_result_and_asks_the_model_to_offer_a_walkthrough():
+    # Confirmed live 26 Nov 2026: a customer who had already asked for the review by voice still asked "you
+    # need to run the Integrity Guardian, right?" because nothing told the agent -- or the customer -- that
+    # the client's own async review had already finished.
+    text = guardian_review_ready_note(2, 5).messages[0]["content"]
+    assert "2 possible issues" in text and "5 sections" in text
+    assert "walk through it section by section" in text
+    assert "proactively" in text.lower()
+    zero = guardian_review_ready_note(0, 3).messages[0]["content"]
+    assert "no possible issues" in zero
+    one = guardian_review_ready_note(1, 1).messages[0]["content"]
+    assert "1 possible issue " in one  # singular, not "1 possible issues"
+    assert "1 section," in one  # singular, not "1 sections,"
 
 
 def test_scan_sample_document_carries_the_doc_type_and_defaults_to_pan():
@@ -410,6 +478,9 @@ def test_the_live_seed_carries_memory_and_the_turns_before_a_pause_as_one_note()
     assert len(msgs) == 2 and msgs[1]["role"] == "user" and msgs[1]["content"].startswith(NOTE_PREFIX)
     assert "prefers Hindi" in msgs[1]["content"] and "Customer: What is the grace period?" in msgs[1]["content"]
     assert "do not greet the customer again" in msgs[1]["content"]
+    # Live 26 Nov 2026: a memory summary mentioning a past language agreement made a fresh, English-screen session
+    # greet in Hindi -- the note must say plainly that it never sets the reply language.
+    assert "never sets the reply language" in msgs[1]["content"]
 
 
 def test_the_live_prompt_teaches_tools_not_the_text_action_protocol():
@@ -539,70 +610,6 @@ def test_live_turn_guard_ends_a_reply_whose_audio_stopped_without_turn_complete(
     assert names.count("TTSStoppedFrame") == 1 and guard.released == 0
 
 
-def test_live_turn_guard_cuts_a_reply_that_runs_past_the_time_limit():
-    from pipecat.frames.frames import TTSAudioRawFrame, TTSStoppedFrame
-
-    from coverpilot.processors import LiveTurnGuard
-
-    async def run():
-        cuts = []
-
-        async def on_runaway():
-            cuts.append(1)
-
-        guard = LiveTurnGuard(silence_s=5.0, max_reply_s=0.3, on_runaway=on_runaway)
-        out = []
-
-        async def push(frame, direction=FrameDirection.DOWNSTREAM):
-            out.append(type(frame).__name__)
-
-        guard.push_frame = push
-        audio = TTSAudioRawFrame(audio=b"\x01\x00" * 160, sample_rate=24000, num_channels=1)
-        for _ in range(6):  # audio keeps streaming past the limit
-            await guard.process_frame(audio, FrameDirection.DOWNSTREAM)
-            await asyncio.sleep(0.1)
-        assert cuts == [1] and guard.cut == 1  # asked once, not every tick
-        await guard.process_frame(TTSStoppedFrame(), FrameDirection.DOWNSTREAM)  # the server's turn_complete
-        await guard.process_frame(audio, FrameDirection.DOWNSTREAM)  # next reply starts a new clock
-        await asyncio.sleep(0.1)
-        await guard.cleanup()
-        return cuts, out
-
-    cuts, out = asyncio.run(run())
-    assert cuts == [1] and out.count("TTSStoppedFrame") == 1
-
-
-def test_expect_short_reply_tightens_only_the_next_reply_not_the_one_after():
-    from pipecat.frames.frames import TTSAudioRawFrame, TTSStoppedFrame
-
-    from coverpilot.processors import LiveTurnGuard
-
-    async def run():
-        cuts = []
-
-        async def on_runaway():
-            cuts.append(1)
-
-        guard = LiveTurnGuard(silence_s=5.0, max_reply_s=5.0, on_runaway=on_runaway)  # the ordinary reply limit
-        guard.push_frame = lambda frame, direction=FrameDirection.DOWNSTREAM: asyncio.sleep(0)
-        audio = TTSAudioRawFrame(audio=b"\x01\x00" * 160, sample_rate=24000, num_channels=1)
-
-        guard.expect_short_reply(0.3)  # a scripted line: cut much sooner than the 5 s default
-        for _ in range(4):
-            await guard.process_frame(audio, FrameDirection.DOWNSTREAM)
-            await asyncio.sleep(0.1)
-        assert cuts == [1]  # the tightened limit fired
-
-        await guard.process_frame(TTSStoppedFrame(), FrameDirection.DOWNSTREAM)
-        for _ in range(4):  # a second, ordinary reply: well under the 5 s default, well over the one-shot 0.3 s
-            await guard.process_frame(audio, FrameDirection.DOWNSTREAM)
-            await asyncio.sleep(0.1)
-        assert cuts == [1]  # the override was one-shot: this reply was not cut
-        await guard.cleanup()
-        return cuts
-
-    cuts = asyncio.run(run())
-    assert cuts == [1]
 
 
 def test_vertex_text_call_asks_the_flash_model_with_the_judge_client(monkeypatch):

@@ -161,12 +161,14 @@ export function GuardianView(p: Props) {
           My proposed {docWord} (draft)
         </button>
         <button
+          id="button-sample-issues"
           onClick={() => p.onSample('issues')}
           className={`px-3 py-1 rounded-full font-semibold ${docKind === 'issues' ? 'bg-[#0f172a] text-white' : 'bg-white hover:bg-slate-100 border border-slate-300'}`}
         >
           Sample proposed {docWord} (with issues)
         </button>
         <button
+          id="button-sample-clean"
           onClick={() => p.onSample('sample')}
           className={`px-3 py-1 rounded-full font-semibold ${docKind === 'sample' ? 'bg-[#0f172a] text-white' : 'bg-white hover:bg-slate-100 border border-slate-300'}`}
         >

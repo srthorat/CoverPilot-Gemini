@@ -21,7 +21,7 @@ ENGLISH = "The grace period is thirty days and your policy stays in force. Pay w
 HINDI = "आपका ग्रेस पीरियड तीस दिन का है और पॉलिसी चालू रहती है। इस दौरान प्रीमियम भर दीजिए।"
 
 
-def _run(monkeypatch, session, drafts):
+def _run(monkeypatch, session, drafts, *, strict_language=True):
     """Feed each draft (list of text chunks) through a fresh response; return the frames pushed and retry calls."""
 
     async def noop(self, frame, direction):
@@ -35,7 +35,7 @@ def _run(monkeypatch, session, drafts):
         retries.append(1)
 
     async def main():
-        f = ActionMarkerFilter(session, on_language_retry=on_retry)
+        f = ActionMarkerFilter(session, on_language_retry=on_retry, strict_language=strict_language)
 
         async def record(frame, direction=FrameDirection.DOWNSTREAM):
             pushed.append(frame)
@@ -93,6 +93,20 @@ def test_no_check_when_no_indian_language_is_required(monkeypatch):
     pushed, retries = _run(monkeypatch, session, [[ENGLISH]])
     assert retries == []
     assert "".join(f.text for f in pushed if isinstance(f, LLMTextFrame)) == ENGLISH
+
+
+def test_a_reply_that_drifts_into_hindi_on_an_english_screen_is_retried_in_english(monkeypatch):
+    # Live 26 Nov 2026: Integrity Guardian answered fully in Hindi on an English screen with an English system
+    # prompt and language config -- the model drifted on its own, with no Devanagari anywhere in the customer's
+    # turn. The reply was already spoken, so (like the hi/mr case) it is retried, not dropped.
+    session = SessionState(lang="en")
+    session.reply_lang = None
+    pushed, retries = _run(monkeypatch, session, [[HINDI], [ENGLISH]], strict_language=False)
+    assert retries == [1]
+    # Non-strict (Vertex): the Hindi draft was already spoken before the check runs, so it cannot be dropped --
+    # only the retry note asks the model to say it again, in English, as its own next reply.
+    spoken = "".join(f.text for f in pushed if isinstance(f, LLMTextFrame))
+    assert spoken == HINDI + ENGLISH
 
 
 def test_a_correct_first_sentence_is_released_at_its_end(monkeypatch):
