@@ -49,7 +49,7 @@ test('VOICE-LND-01 Spoken words reach the agent and fill the loan form with nobo
     await page.click('#industry-tile-lending');
     await page.getByRole('button', { name: /Apply for a loan/ }).click();
     await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
-    await expect(page.getByText(/Live session connected/)).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText(/^(OmniCB|Integrity Guardian): /)).toBeVisible({ timeout: 60_000 });
 
     // Microphone -> Voice Transcribe -> agent -> fill action -> the field.
     const name = page.locator('#field-full-name input');

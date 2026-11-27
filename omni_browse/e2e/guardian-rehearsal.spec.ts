@@ -41,7 +41,7 @@ test('GUARDIAN loop: every run shows its findings, or says clearly why not', asy
       await page.getByRole('button', { name: /Start a new policy/ }).click();
       if (WITH_SESSION) {
         await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
-        await expect(page.getByText(/Live session connected/)).toBeVisible({ timeout: 60_000 });
+        await expect(page.getByText(/^(OmniCB|Integrity Guardian): /)).toBeVisible({ timeout: 60_000 });
         await page.waitForTimeout(2000);
       }
       await page.locator('#field-full-name input').fill('Priya Sharma'); // gives the application content, so it is compared

@@ -61,7 +61,7 @@ test('CAP-01 A visitor is told the assistant is busy when it is full, and gets i
     await page.getByRole('button', { name: /Explore insurance/ }).click();
     await page.getByRole('button', { name: /Start a new policy/ }).click();
     await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
-    await expect(page.getByText(/Live session connected/)).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText(/^(OmniCB|Integrity Guardian): /)).toBeVisible({ timeout: 60_000 });
   } finally {
     await ctx.close();
     await browser.close();

@@ -88,7 +88,7 @@ test('REHEARSAL The 3-minute flow in support/docs/DEMO_SCRIPT.md, start to finis
       await expect(page.getByRole('button', { name: /Review a policy/ })).toBeVisible();
       await page.getByRole('button', { name: /Start a new policy/ }).click();
       await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
-      await expect(page.getByText(/Live session connected/)).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByText(/^(OmniCB|Integrity Guardian): /)).toBeVisible({ timeout: 60_000 });
       await page.waitForTimeout(3000);
     });
 

@@ -135,7 +135,7 @@ async function runChunk(browser: import('@playwright/test').Browser, agent: 'cob
     await page.getByRole('button', { name: /Apply for a loan/ }).click();
     await page.getByRole('button', { name: lang === 'hi' ? 'हिंदी' : 'मराठी' }).first().click(); // the session starts in this language
     await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
-    await expect(page.getByText(/Live session connected/)).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText(/^(OmniCB|Integrity Guardian): /)).toBeVisible({ timeout: 60_000 });
     await page.waitForTimeout(4000);
     if (agent === 'guardian') await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
     await page.waitForTimeout(6000);

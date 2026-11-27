@@ -51,11 +51,33 @@ const VERTEX_MODEL_CARDS = [
   { name: 'Gemini 3.1 Flash Image', tag: 'Vertex AI', does: 'Generates the personalised policy summary card.', role: 'Policy card at the end of the application.' },
 ];
 
+// Lending demo paused (26 Nov 2026, before a live demo): loan amount tiers still literally reuse the
+// insurance cover-tier premium rates (790/1050/1380 rupees/month -- see baseRates below and the comment
+// on industry-tile-lending's onClick) as a stand-in EMI figure, which is wrong math shown to a loan
+// customer, confirmed live when a customer correctly called it out as not transparent/not viable. Flip
+// back to true once loan EMI has its own real pricing model; nothing else needs to change to re-enable it.
+const LENDING_DEMO_ENABLED = false;
+
+// Aadhaar e-KYC (OTP) card paused (26 Nov 2026, before a live demo): a customer correctly noticed it stayed
+// "pending" while the agent kept saying step 1 was complete -- it genuinely is optional (never in
+// missingOnThisStep, the model has no tool for it, see TARGET_ELEMENT_IDS in prompt.py), which reads as
+// confusing/low-value rather than a bug worth explaining live. The document-scan path above it already
+// demonstrates the privacy-shield story. Flip back to true to bring it back; nothing else needs to change.
+const AADHAAR_EKYC_DEMO_ENABLED = false;
+
 const GUIDANCE_CONTENT: Record<
   string,
   {
     title: { en: string; hi: string; mr: string };
     advice: { en: string; hi: string; mr: string };
+    // Set only on the fields shared with lending (step 1 identity fields) or on a DOM element lending
+    // repurposes under the same id (card-waiver-premium, field-section-45): the insurance text above
+    // talks about life-insurance cover, claims or hospital networks, which make no sense read aloud to a
+    // loan customer -- confirmed live 26 Nov 2026 via a real lending test session ("your full ₹1.5 Crore
+    // cover stays active" spoken for a loan's EMI-protection add-on). guidanceFor() below picks this when
+    // industry === 'lending' and falls back to `advice`/`title` otherwise.
+    lendingTitle?: { en: string; hi: string; mr: string };
+    lendingAdvice?: { en: string; hi: string; mr: string };
     spotlightId: string;
   }
 > = {
@@ -69,6 +91,11 @@ const GUIDANCE_CONTENT: Record<
       en: 'Please enter your full legal name exactly as printed on your Aadhaar or PAN card. This guarantees a smooth, dispute-free claim settlement for your family.',
       hi: 'कृपया अपना पूरा कानूनी नाम दर्ज करें जैसा कि आपके आधार या पैन कार्ड पर लिखा है। इससे आपके परिवार को क्लेम सेटलमेंट के समय कोई परेशानी नहीं होगी।',
       mr: 'कृपया तुमचे पूर्ण कायदेशीर नाव टाका जसे ते तुमच्या आधार किंवा पॅन कार्डवर नोंदवले आहे. यामुळे भविष्यात क्लेम सेटलमेंटच्या वेळी कोणतीही अडचण येणार नाही.',
+    },
+    lendingAdvice: {
+      en: 'Please enter your full legal name exactly as printed on your Aadhaar or PAN card. This keeps your KYC and credit bureau records matched, with no delay on this loan.',
+      hi: 'कृपया अपना पूरा कानूनी नाम दर्ज करें जैसा कि आपके आधार या पैन कार्ड पर लिखा है। इससे आपका केवाईसी और क्रेडिट ब्यूरो रिकॉर्ड सही से मेल खाता है और कोई देरी नहीं होती।',
+      mr: 'कृपया तुमचे पूर्ण कायदेशीर नाव टाका जसे ते तुमच्या आधार किंवा पॅन कार्डवर नोंदवले आहे. यामुळे तुमचे केवायसी आणि क्रेडिट ब्युरो रेकॉर्ड जुळते आणि कोणताही विलंब होत नाही.',
     },
     spotlightId: 'input-full-name',
   },
@@ -96,6 +123,11 @@ const GUIDANCE_CONTENT: Record<
       hi: 'सरकारी दस्तावेजों के अनुसार अपना लिंग चुनें। महिला पॉलिसीधारकों को टर्म लाइफ इंश्योरेंस दरों पर 15% की अतिरिक्त छूट मिलती है।',
       mr: 'शासकीय कागदपत्रांनुसार तुमचे लिंग निवडा. महिला पॉलिसीधारकांना प्रीमियम दरांमध्ये 15% अतिरिक्त सवलत मिळते.',
     },
+    lendingAdvice: {
+      en: 'Select your legal gender as per your Aadhaar or PAN record. This is part of your KYC identity details for the loan; it does not affect your interest rate.',
+      hi: 'अपने आधार या पैन रिकॉर्ड के अनुसार अपना लिंग चुनें। यह लोन के लिए आपके केवाईसी विवरण का हिस्सा है, इससे आपकी ब्याज दर पर कोई असर नहीं पड़ता।',
+      mr: 'तुमच्या आधार किंवा पॅन रेकॉर्डनुसार तुमचे लिंग निवडा. हे कर्जासाठीच्या तुमच्या केवायसी तपशीलांचा भाग आहे, याचा तुमच्या व्याजदरावर परिणाम होत नाही.',
+    },
     spotlightId: 'field-gender',
   },
   'field-annual-income': {
@@ -108,6 +140,11 @@ const GUIDANCE_CONTENT: Record<
       en: 'Select your gross annual income before taxes from Form 16 or your latest ITR. Selecting ₹15L - ₹20L qualifies you for up to ₹2.00 Crore cover without physical medical checkups.',
       hi: 'फॉर्म 16 या ITR के अनुसार अपनी कुल वार्षिक आय चुनें। 15 लाख से 20 लाख चुनने पर बिना किसी मेडिकल टेस्ट के 2 करोड़ तक का कवर मिलता है।',
       mr: 'फॉर्म 16 किंवा ITR नुसार तुमचे वार्षिक उत्पन्न निवडा. 15 ते 20 लाख निवडल्यास कोणत्याही मेडिकल टेस्टशिवाय 2 कोटी रुपयांपर्यंतचे कव्हर मिळते.',
+    },
+    lendingAdvice: {
+      en: 'Select your gross annual income before taxes from Form 16 or your latest ITR. This decides how much you can borrow and your EMI affordability under RBI’s lending guidance.',
+      hi: 'फॉर्म 16 या अपने नवीनतम ITR के अनुसार अपनी कुल वार्षिक आय चुनें। इससे यह तय होता है कि आपको कितना लोन मिल सकता है और RBI के निर्देशों के अनुसार ईएमआई कितनी वहन करने योग्य है।',
+      mr: 'फॉर्म 16 किंवा तुमच्या नवीनतम ITR नुसार तुमचे एकूण वार्षिक उत्पन्न निवडा. यावरून तुम्हाला किती कर्ज मिळू शकते आणि RBI च्या मार्गदर्शनानुसार ईएमआय किती परवडणारा आहे हे ठरते.',
     },
     spotlightId: 'select-annual-income',
   },
@@ -135,6 +172,11 @@ const GUIDANCE_CONTENT: Record<
       hi: 'अपना शहर और 6 अंकों का पिन कोड दर्ज करें। इससे आपके नजदीकी कैशलेस पार्टनर अस्पतालों की सूची तुरंत सत्यापित हो जाती है।',
       mr: 'तुमचे शहर आणि 6 अंकी पिन कोड टाका. यामुळे तुमच्या परिसरातील कॅशलेस हॉस्पिटल नेटवर्कची माहिती लगेच पडताळली जाते.',
     },
+    lendingAdvice: {
+      en: 'Enter your residential city and 6-digit PIN code. This confirms your address for KYC verification on this loan application.',
+      hi: 'अपना शहर और 6 अंकों का पिन कोड दर्ज करें। इससे इस लोन एप्लीकेशन के लिए आपके केवाईसी वेरिफिकेशन में आपका पता पुष्ट होता है।',
+      mr: 'तुमचे शहर आणि 6 अंकी पिन कोड टाका. यामुळे या कर्ज अर्जासाठीच्या केवायसी पडताळणीत तुमचा पत्ता निश्चित होतो.',
+    },
     spotlightId: 'field-city',
   },
   'card-critical-illness': {
@@ -161,6 +203,13 @@ const GUIDANCE_CONTENT: Record<
       hi: 'मात्र ₹42/माह में, यदि कोई विकलांगता होती है, तो अगले 30 वर्षों तक आपको एक रुपया भी नहीं देना होगा और आपकी ₹1.5 करोड़ की पॉलिसी सक्रिय रहेगी।',
       mr: 'फक्त ₹42/महिना दराने, जर अपघाती अपंगत्व आले तर पुढील 30 वर्षे तुम्हाला एक रुपयाही भरावा लागणार नाही आणि कुटुंबाचे ₹1.5 कोटींचे कव्हर सुरू राहील.',
     },
+    // Same card, repurposed for lending as "Loan EMI Protection" (see LOAN_TERMS_AND_CONDITIONS_CLAUSES,
+    // clause 6): there is no sum assured on a loan, so this must never mention a Crore cover figure.
+    lendingAdvice: {
+      en: 'For just ₹42 a month, if permanent disability occurs, your remaining EMIs for this loan are waived in full. This is a Lendara demo term, not an RBI rule.',
+      hi: 'मात्र ₹42 प्रति माह में, स्थायी विकलांगता की स्थिति में आपके लोन की बाकी सभी ईएमआई पूरी तरह माफ कर दी जाती हैं। यह Lendara का डेमो नियम है, आरबीआई का नियम नहीं।',
+      mr: 'फक्त ₹42 प्रति महिना दराने, स्थायी अपंगत्व आल्यास तुमच्या कर्जाच्या उर्वरित सर्व ईएमआय पूर्णपणे माफ केल्या जातात. हा Lendara चा डेमो नियम आहे, आरबीआयचा नियम नाही.',
+    },
     spotlightId: 'card-waiver-premium',
   },
   'field-section-45': {
@@ -174,8 +223,31 @@ const GUIDANCE_CONTENT: Record<
       hi: 'बीमा अधिनियम की धारा 45 के तहत, परिवार की स्वास्थ्य जानकारी पूरी ईमानदारी से दें। 3 साल पूरे होने के बाद बीमा कंपनी आपके क्लेम पर कोई सवाल नहीं उठा सकती।',
       mr: 'विमा कायदा कलम 45 नुसार, कुटुंबातील आजारांची माहिती प्रामाणिकपणे द्या. 3 वर्षे पूर्ण झाल्यानंतर विमा कंपनी तुमच्या क्लेमवर कोणताही आक्षेप घेऊ शकत नाही.',
     },
+    // Same checkbox, repurposed for lending as the accurate-disclosure declaration (see
+    // LOAN_TERMS_AND_CONDITIONS_CLAUSES, clause 5, "tc-application-integrity"): no Section 45, no
+    // medical disclosure -- a personal loan has neither, confirmed live 26 Nov 2026 when a customer
+    // correctly pushed back on being asked for "Section forty-five" / "medical disclosures" on a loan.
+    lendingTitle: {
+      en: 'Accurate Disclosure Declaration',
+      hi: 'सटीक जानकारी घोषणा',
+      mr: 'अचूक माहिती घोषणा',
+    },
+    lendingAdvice: {
+      en: 'Tick this declaration to confirm your income, employment and existing loan details are accurate. Under RBI’s Fair Practices Code, a knowingly false declaration can be treated as grounds to recall the loan.',
+      hi: 'यह घोषणा टिक करें कि आपकी आय, नौकरी और मौजूदा लोन की जानकारी सही है। RBI के फेयर प्रैक्टिसेज कोड के तहत, जानबूझकर दी गई गलत जानकारी को लोन वापस मांगने का आधार माना जा सकता है।',
+      mr: 'तुमची उत्पन्न, नोकरी आणि सध्याच्या कर्जाची माहिती अचूक असल्याची पुष्टी करण्यासाठी ही घोषणा टिक करा. RBI च्या फेअर प्रॅक्टिसेस कोडनुसार, जाणूनबुजून दिलेली चुकीची माहिती कर्ज परत मागण्याचे कारण ठरू शकते.',
+    },
     spotlightId: 'field-section-45',
   },
+};
+
+/** Resolves a GUIDANCE_CONTENT entry for the active industry: the lending override when one exists
+ * and industry is 'lending', the base (insurance-era) content otherwise. */
+const guidanceFor = (key: string, industry: 'insurance' | 'lending') => {
+  const item = GUIDANCE_CONTENT[key];
+  if (!item) return item;
+  if (industry !== 'lending') return item;
+  return { ...item, title: item.lendingTitle ?? item.title, advice: item.lendingAdvice ?? item.advice };
 };
 
 export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: boolean }) {
@@ -397,14 +469,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   };
   const GUARDIAN_WELCOME_TEXT: Record<'insurance' | 'lending', Record<'en' | 'hi' | 'mr', string>> = {
     insurance: {
-      en: 'Your secure live session is connected. This is an independent review of your proposed policy: I read the document, check it against your application and the rules, and I never change your application. Press Run Integrity Guardian for the full review, or ask me anything about the policy and I will answer with the page number.',
-      hi: 'आपका सुरक्षित लाइव सत्र जुड़ गया है। यह आपकी प्रस्तावित पॉलिसी की स्वतंत्र समीक्षा है: मैं दस्तावेज़ पढ़ता हूँ, उसे आपके आवेदन और नियमों से मिलाता हूँ, और आपके आवेदन में कभी कोई बदलाव नहीं करता। पूरी समीक्षा के लिए Run Integrity Guardian दबाएँ, या पॉलिसी के बारे में कुछ भी पूछें, मैं पृष्ठ संख्या के साथ उत्तर दूँगा।',
-      mr: 'तुमचे सुरक्षित लाइव्ह सत्र जोडले गेले आहे. हे तुमच्या प्रस्तावित पॉलिसीचे स्वतंत्र पुनरावलोकन आहे: मी दस्तऐवज वाचतो, तो तुमच्या अर्जाशी आणि नियमांशी पडताळतो, आणि तुमच्या अर्जात कधीही बदल करत नाही. पूर्ण पुनरावलोकनासाठी Run Integrity Guardian दाबा, किंवा पॉलिसीबद्दल काहीही विचारा, मी पान क्रमांकासह उत्तर देईन.',
+      en: 'Your secure live session is connected. This is an independent review of your proposed policy. For this demo, you can upload your own policy or load the sample proposed policy to begin — then press Run Integrity Guardian for the full review, or ask me anything and I will answer with the page number.',
+      hi: 'आपका सुरक्षित लाइव सत्र जुड़ गया है। यह आपकी प्रस्तावित पॉलिसी की स्वतंत्र समीक्षा है। इस डेमो के लिए, आप अपनी पॉलिसी अपलोड कर सकते हैं या शुरू करने के लिए सैंपल प्रस्तावित पॉलिसी लोड कर सकते हैं — फिर पूरी समीक्षा के लिए Run Integrity Guardian दबाएँ, या कुछ भी पूछें, मैं पृष्ठ संख्या के साथ उत्तर दूँगा।',
+      mr: 'तुमचे सुरक्षित लाइव्ह सत्र जोडले गेले आहे. हे तुमच्या प्रस्तावित पॉलिसीचे स्वतंत्र पुनरावलोकन आहे. या डेमोसाठी, तुम्ही तुमची पॉलिसी अपलोड करू शकता किंवा सुरुवात करण्यासाठी सॅम्पल प्रस्तावित पॉलिसी लोड करू शकता — मग पूर्ण पुनरावलोकनासाठी Run Integrity Guardian दाबा, किंवा काहीही विचारा, मी पान क्रमांकासह उत्तर देईन.',
     },
     lending: {
-      en: 'Your secure live session is connected. This is an independent review of your loan agreement: I read the document, check it against your application and the rules, and I never change your application. Press Run Integrity Guardian for the full review, or ask me anything about the loan and I will answer with the page number.',
-      hi: 'आपका सुरक्षित लाइव सत्र जुड़ गया है। यह आपके लोन एग्रीमेंट की स्वतंत्र समीक्षा है: मैं दस्तावेज़ पढ़ता हूँ, उसे आपके आवेदन और नियमों से मिलाता हूँ, और आपके आवेदन में कभी कोई बदलाव नहीं करता। पूरी समीक्षा के लिए Run Integrity Guardian दबाएँ, या लोन के बारे में कुछ भी पूछें, मैं पृष्ठ संख्या के साथ उत्तर दूँगा।',
-      mr: 'तुमचे सुरक्षित लाइव्ह सत्र जोडले गेले आहे. हे तुमच्या कर्ज कराराचे स्वतंत्र पुनरावलोकन आहे: मी दस्तऐवज वाचतो, तो तुमच्या अर्जाशी आणि नियमांशी पडताळतो, आणि तुमच्या अर्जात कधीही बदल करत नाही. पूर्ण पुनरावलोकनासाठी Run Integrity Guardian दाबा, किंवा कर्जाबद्दल काहीही विचारा, मी पान क्रमांकासह उत्तर देईन.',
+      en: 'Your secure live session is connected. This is an independent review of your loan agreement. For this demo, you can upload your own loan agreement or load the sample proposed loan agreement to begin — then press Run Integrity Guardian for the full review, or ask me anything and I will answer with the page number.',
+      hi: 'आपका सुरक्षित लाइव सत्र जुड़ गया है। यह आपके लोन एग्रीमेंट की स्वतंत्र समीक्षा है। इस डेमो के लिए, आप अपना लोन एग्रीमेंट अपलोड कर सकते हैं या शुरू करने के लिए सैंपल प्रस्तावित लोन एग्रीमेंट लोड कर सकते हैं — फिर पूरी समीक्षा के लिए Run Integrity Guardian दबाएँ, या कुछ भी पूछें, मैं पृष्ठ संख्या के साथ उत्तर दूँगा।',
+      mr: 'तुमचे सुरक्षित लाइव्ह सत्र जोडले गेले आहे. हे तुमच्या कर्ज कराराचे स्वतंत्र पुनरावलोकन आहे. या डेमोसाठी, तुम्ही तुमचा कर्ज करार अपलोड करू शकता किंवा सुरुवात करण्यासाठी सॅम्पल प्रस्तावित कर्ज करार लोड करू शकता — मग पूर्ण पुनरावलोकनासाठी Run Integrity Guardian दाबा, किंवा काहीही विचारा, मी पान क्रमांकासह उत्तर देईन.',
     },
   };
   // Which agent a transcript line came from decides its label; lines without a role predate the two-agent split and are OmniCB's.
@@ -757,6 +829,14 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     }
     const agent = agentRef.current;
     if (agent && agent.isOpen) {
+      // Cleanly end whatever the agent is already saying before asking it to say something new (fixed 26 Nov
+      // 2026): two speakText calls landing close together (a welcome right after a greeting, a language-switch
+      // line right after a welcome, a role-switch intro right after a pending answer) used to just queue up as
+      // one ever-growing model turn with nothing to stop it mid-flight -- confirmed live, that merged turn can
+      // run past the 40s runaway-reply cap and get truncated mid-word, or the earlier content disappears
+      // entirely. interrupt() is the same clean-cancel path already used for a real customer barge-in, so this
+      // costs nothing when the agent is already quiet.
+      if (isSpeakingRef.current) agent.interrupt();
       agent.speakLocal(clean, lang, opts?.natural ? { natural: true } : {});
       onEnd?.();
       return;
@@ -943,15 +1023,15 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           : 'Welcome back. I have our conversation so far, so we can carry on where we stopped.'
         : industry === 'lending'
         ? (selectedLanguage === 'hi'
-          ? 'नमस्ते! सुरक्षित लाइव सत्र जुड़ गया है। मैं आपका लोन आवेदन फॉर्म देख रहा हूँ। कृपया अपना पूरा नाम बताएं, या कोई भी प्रश्न पूछें।'
+          ? 'नमस्ते! सुरक्षित लाइव सत्र जुड़ गया है। मैं आपका लोन आवेदन फॉर्म देख रहा हूँ। इस डेमो के लिए, आप अपना दस्तावेज़ अपलोड कर सकते हैं या सैंपल दस्तावेज़ से फॉर्म अपने आप भरवा सकते हैं — या सीधे अपना पूरा नाम बताएं।'
           : selectedLanguage === 'mr'
-          ? 'नमस्कार! सुरक्षित लाइव्ह सत्र सुरू झाले आहे. मी तुमचा कर्ज अर्ज पाहत आहे. कृपया तुमचे पूर्ण नाव सांगा किंवा कोणताही प्रश्न विचारा.'
-          : 'Welcome! Your secure live session is connected. I can see your loan application form. Start with your full legal name, or ask me anything.')
+          ? 'नमस्कार! सुरक्षित लाइव्ह सत्र सुरू झाले आहे. मी तुमचा कर्ज अर्ज पाहत आहे. या डेमोसाठी, तुम्ही तुमचे स्वतःचे कागदपत्र अपलोड करू शकता किंवा सॅम्पल कागदपत्रावरून फॉर्म आपोआप भरून घेऊ शकता — किंवा थेट तुमचे पूर्ण नाव सांगा.'
+          : 'Welcome! Your secure live session is connected. I can see your loan application form. For this demo, you can upload your own document or use a sample one to fill it in automatically — or just tell me your full legal name to begin.')
         : selectedLanguage === 'hi'
-        ? 'नमस्ते! सुरक्षित लाइव सत्र जुड़ गया है। मैं आपका फॉर्म देख रहा हूँ। कृपया अपना पूरा नाम बताएं, या कोई भी प्रश्न पूछें।'
+        ? 'नमस्ते! सुरक्षित लाइव सत्र जुड़ गया है। मैं आपका फॉर्म देख रहा हूँ। इस डेमो के लिए, आप अपना दस्तावेज़ अपलोड कर सकते हैं या सैंपल दस्तावेज़ से फॉर्म अपने आप भरवा सकते हैं — या सीधे अपना पूरा नाम बताएं।'
         : selectedLanguage === 'mr'
-        ? 'नमस्कार! सुरक्षित लाइव्ह सत्र सुरू झाले आहे. मी तुमचा अर्ज पाहत आहे. कृपया तुमचे पूर्ण नाव सांगा किंवा कोणताही प्रश्न विचारा.'
-        : 'Welcome! Your secure live session is connected. I can see your proposal form. Start with your full legal name, or ask me anything.';
+        ? 'नमस्कार! सुरक्षित लाइव्ह सत्र सुरू झाले आहे. मी तुमचा अर्ज पाहत आहे. या डेमोसाठी, तुम्ही तुमचे स्वतःचे कागदपत्र अपलोड करू शकता किंवा सॅम्पल कागदपत्रावरून फॉर्म आपोआप भरून घेऊ शकता — किंवा थेट तुमचे पूर्ण नाव सांगा.'
+        : 'Welcome! Your secure live session is connected. I can see your proposal form. For this demo, you can upload your own document or use a sample one to fill it in automatically — or just tell me your full legal name to begin.';
 
       // Two greetings, in order: the host line plays at once through /api/tts (the click is the
       // user gesture), and the agent's own welcome follows once it has ended and the WebRTC
@@ -1055,10 +1135,10 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   }, [chatMessages]);
 
   // Main Guidance Trigger: Spotlights field, speaks voice guidance directly without any popups
-  const triggerFieldGuidance = (fieldKey: string, langOverride?: 'en' | 'hi' | 'mr') => {
+  const triggerFieldGuidance = (fieldKey: string, langOverride?: 'en' | 'hi' | 'mr', opts?: { speak?: boolean }) => {
     if (!isCoBrowsingConnected) return;
     const lang = langOverride || selectedLanguage;
-    const item = GUIDANCE_CONTENT[fieldKey];
+    const item = guidanceFor(fieldKey, industry);
     if (!item) return;
     // Click + focus (and OCR auto-fill) can fire this several times for one field; speak it once.
     const now = Date.now();
@@ -1069,17 +1149,16 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     setSpotlightedElementId(item.spotlightId);
     setIdleSeconds(0);
 
-    const spokenText = item.advice[lang];
-    speakText(spokenText, lang);
-
-    setChatMessages((prev) => [
-      ...prev,
-      {
-        sender: 'agent',
-        text: `[${lang.toUpperCase()}] ${spokenText}`,
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      },
-    ]);
+    // No separate manually-pushed chat bubble here (removed 26 Nov 2026, same bug and same fix as
+    // handleLanguageChange below): speakText() asks the live model to say the guidance word for word, and the
+    // model's own reply already lands in the transcript through the normal reply-handling path. This ran on
+    // every field click/focus across the whole app, so the duplicate it produced was not limited to the
+    // language-switch replay path -- confirmed live 26 Nov 2026 via language-switch.spec.ts's LS-02.
+    // opts.speak === false: handleLanguageChange already folded this guidance's text into its own, single
+    // speakText call (see below) -- speaking it again here a few milliseconds later cut the first one off
+    // mid-word live (26 Nov 2026: two independent speakText calls fired back to back, and the live model/
+    // pipeline treats the second as superseding the first rather than queuing it).
+    if (opts?.speak !== false) speakText(item.advice[lang], lang);
 
     // Keep spotlight active for 7 seconds so user sees which field is active
     setTimeout(() => {
@@ -1096,13 +1175,24 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     if (!isCoBrowsingConnected) return;
     agentRef.current?.setLanguage(newLang);
     const line = languageSwitchLine(newLang, activeStep);
-    speakText(line, newLang);
-    setChatMessages((prev) => [
-      ...prev,
-      { sender: 'agent', text: `[${newLang.toUpperCase()}] ${line}`, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) },
-    ]);
     const key = guidanceToReplay(activeGuidanceKey, activeStep, lastGuidanceRef.current.at, Date.now());
-    if (key) triggerFieldGuidance(key, newLang);
+    // One speakText call, not two (fixed 26 Nov 2026): the step-name line and the replayed field guidance used to
+    // fire as two independent speakText calls a few milliseconds apart, and the live model/pipeline cut the first
+    // off mid-word rather than queuing it (confirmed live: "ठीक है..." truncated to "ठीक ह", and separately the
+    // step-name line disappearing entirely in favour of the guidance replay) -- the same symptom this session
+    // already root-caused and fixed once for mic echo, but here caused by the app itself sending two overlapping
+    // speak instructions, not an echo. Folding the guidance text into this single call removes the collision
+    // outright; triggerFieldGuidance still runs (spotlight, activeGuidanceKey, 10s re-trigger guard) with its own
+    // speech suppressed via opts.speak: false.
+    const guidanceItem = key ? guidanceFor(key, industry) : null;
+    const combined = guidanceItem ? `${line} ${guidanceItem.advice[newLang]}` : line;
+    // No separate manually-pushed chat bubble here (removed 26 Nov 2026): speakText() asks the live model to say
+    // this line word for word (say_note, not convey_note), and the model's own reply already lands in the
+    // transcript through the normal reply-handling path -- pushing the same text here too produced two
+    // back-to-back bubbles with identical content (one tagged "[HI]"/"[MR]", one "OmniCB: ..."), confirmed live
+    // 26 Nov 2026, the same duplicate-echo pattern already fixed once for the connect-time greeting.
+    speakText(combined, newLang);
+    if (key) triggerFieldGuidance(key, newLang, { speak: false });
   };
 
   // User Interaction Trigger: Guidance is dispatched on-demand when user clicks, changes language, or speaks
@@ -1282,6 +1372,16 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
           const btnId = docType === 'aadhaar' ? 'button-sample-aadhaar' : docType === 'salary-slip' ? 'button-sample-salary-slip' : 'button-sample-pan';
           track('scan_sample_document_voice', { step: activeStep, lang: selectedLanguage, meta: { type: docType } });
           glideAgentCursorToElement(btnId, title || `Scanning the sample ${docType === 'salary-slip' ? 'salary slip' : docType} card`, () => handleRunSampleKycOcr(docType));
+        } else if (action.action === 'load_sample_document') {
+          // Lets Guardian load a sample document for the customer on request, the same way scan_sample_document
+          // does for cobrowse -- added 26 Nov 2026: before this, a customer who asked by voice to review a
+          // sample still had to click it themselves, with nothing telling them whether the agent had done
+          // anything at all. The review itself then runs automatically (see the policyDoc-ready effect below),
+          // and the agent is told when it's ready (see the runGuardian completion effect).
+          const which = action.docType === 'issues' ? 'issues' : 'sample';
+          if (modeRef.current !== 'guardian') setMode('guardian');
+          track('load_sample_document_voice', { step: activeStep, lang: selectedLanguage, meta: { which } });
+          glideAgentCursorToElement(which === 'issues' ? 'button-sample-issues' : 'button-sample-clean', title || `Loading the sample ${which === 'issues' ? 'document with issues' : 'document'}`, () => { void loadGuardianDoc(which); });
         }
       } else if (action.type === 'select') {
         const on = Boolean(action.value);
@@ -1749,6 +1849,18 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       summary: 'If your policy ever lapses due to missed payments, you can revive it within five years from the first unpaid premium, as IRDAI\'s Regulations 2024 define the revival period for non-linked policies, by paying unpaid premiums with interest. A health declaration may be needed. Riders lapse and revive with the base policy (a NexaSure demo term; IRDAI sets no rule for riders of a term plan).',
       fullText: 'A lapsed policy may be revived within five years from the first unpaid premium, as IRDAI\'s Regulations 2024 define the revival period for non-linked policies, on paying the unpaid premiums with interest or a late fee, and possibly a health declaration or medical examination. As a NexaSure demo term (IRDAI sets no rule for riders of a term plan), riders lapse when the base policy lapses and are restored with it if the policy is revived within five years of the first unpaid premium, subject to the same health declaration or medical examination. This demo product has no surrender value and no paid-up value.',
     },
+    {
+      // Added 26 Nov 2026: the agent already cites "Section 39" and the "MWPA trust" on nomination questions
+      // (see prompt.py's NOMINEES/CLAUSES rules), but had no clause here to open and highlight for it, unlike
+      // every other statutory claim it makes -- a customer noticed and asked for this to be fixed.
+      id: 'tc-nomination-mwpa',
+      clauseNumber: 'Clause 9',
+      title: 'Nomination, Minor Appointee & MWPA Trust Allocation',
+      category: 'Nomination & Trust',
+      irdaiRef: 'Insurance Act 1938 Section 39; Married Women\'s Property Act 1874, Section 6',
+      summary: 'You may name anyone as nominee. A nominee under 18 needs an adult appointee. Taking the policy under the MWPA trust (wife and/or children only) keeps the money out of reach of your creditors and the beneficiaries cannot be changed afterwards.',
+      fullText: 'Under Section 39 of the Insurance Act 1938, the policyholder may name any person as nominee to receive the policy money; if the nominee is a minor, an adult Appointee (guardian) must also be named. Taken under Section 6 of the Married Women\'s Property Act 1874, the policy becomes a trust exclusively for the wife and/or children named: the proceeds are generally protected from the policyholder\'s own creditors and cannot be reached by a court decree against them, and once elected, the beneficiaries of an MWPA policy cannot be changed. This is not protection from every possible claim.',
+    },
   ];
 
   // Lending counterpart to TERMS_AND_CONDITIONS_CLAUSES, RBI-grounded in place of IRDAI. Same 8-clause
@@ -1907,12 +2019,17 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     const spoken = expl[selectedLanguage] || expl.en;
     speakText(spoken, selectedLanguage);
 
+    // Tagged spoken: false (26 Nov 2026): speakText() above has the model say `spoken` verbatim (say_note), so
+    // this bubble's own copy of that same sentence is not itself spoken -- its reason to exist is the citation
+    // (clauseRef), which the spoken reply never includes. Untagged, it rendered identically to a real spoken
+    // bubble, which looked like the same explanation said twice with no visible reason why.
     setChatMessages((prev) => [
       ...prev,
       {
         sender: 'agent',
         text: `[Why ${industry === 'lending' ? 'Lendara' : 'NexaSure'} Asks: ${expl.title}]: ${spoken} (Ref: ${expl.clauseRef})`,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        spoken: false,
       },
     ]);
   };
@@ -2081,6 +2198,15 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       setPolicyDoc((p) => p && { ...p, status: 'error', error: e?.message || String(e) });
     }
   }, [policyDoc?.status, policyDoc?.name, isListeningVoice]);
+
+  // Run the review automatically once a document is ready, voice or mouse-loaded: the customer naturally
+  // treats "load it" and "review it" as one request, not two separate steps (confirmed live 26 Nov 2026: a
+  // customer asked by voice to load the sample, then separately had to ask whether Guardian had run at all).
+  useEffect(() => {
+    if (policyDoc?.status !== 'ready' || guardianReview.status !== 'idle') return;
+    void runGuardian();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [policyDoc?.status, policyDoc?.name]);
 
   // ---- Integrity Guardian ----
   const proposalFacts = (): ProposalFacts => ({
@@ -2314,6 +2440,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       setReviewedSections([]);
       const issueCount = industry === 'lending' ? countLoanIssues(checks) : countIssues(checks);
       setGuardianReview((r) => ({ status: 'done', response, checks, history: [...r.history, { at: Date.now(), issues: issueCount, model: response.model }] }));
+      // Tell the agent proactively, so it announces the result instead of the customer having to ask whether
+      // the review ran at all (confirmed live 26 Nov 2026).
+      if (isListeningVoice && agentRef.current?.isOpen && modeRef.current === 'guardian') {
+        agentRef.current.sendGuardianReviewReady(issueCount, response.review.sections.length);
+      }
     } catch (e: any) {
       if (runId !== guardianRunRef.current) return;
       const message = reviewFailureMessage({ status: e?.status, error: e?.serverError ?? (e?.status ? undefined : e?.message), timedOut });
@@ -2381,7 +2512,21 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   };
 
   const requestApproval = (key: PendingApproval['key'], label: string, undo: () => void) => {
-    setPendingApprovals((prev) => (prev.some((a) => a.key === key) ? prev : [...prev, { key, label, undo }]));
+    setPendingApprovals((prev) => {
+      const i = prev.findIndex((a) => a.key === key);
+      if (i < 0) return [...prev, { key, label, undo }];
+      // Another agent-driven change landed on this same key (e.g. the appointee set right after the primary
+      // nominee, before the customer confirmed either) -- confirmed live 26 Nov 2026: the customer saw no
+      // confirmation for the appointee at all, because the effect below auto-clears a pending approval the
+      // moment its tracked value no longer matches `applied`, and it cannot tell "the agent changed it again"
+      // from "the customer edited it themselves". Keep the original `undo` (so Undo still reverts the whole
+      // streak back to before any of these agent changes, not just the latest one), but reset `applied` so
+      // the effect re-captures the new value as the fresh baseline instead of comparing it to the stale one
+      // and silently dismissing the approval the customer never actually confirmed.
+      const next = [...prev];
+      next[i] = { ...next[i], applied: undefined };
+      return next;
+    });
   };
   const currentValueOf = (key: PendingApproval['key']): string =>
     key === 'annualIncome' ? profile.annualIncome : key === 'isSmoker' ? String(profile.isSmoker) : JSON.stringify(nomination);
@@ -3523,7 +3668,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         mode === 'guardian'
           ? `I'm Integrity Guardian, the independent reviewer. I explain your ${industry === 'lending' ? 'loan agreement' : 'policy document'} and flag anything worth querying. I never change your application.`
           : 'Back with the co-browsing agent. Tell me what to fill in next.';
-      setChatMessages((prev) => [...prev, { sender: 'agent', text: line, time: stampNow() }]);
+      // No separate manually-pushed chat bubble here (removed 26 Nov 2026): speakText's natural:true asks the
+      // model to convey this in its own words (not word for word), and that paraphrased reply already lands in
+      // the transcript through the normal reply-handling path -- the exact same duplicate-announcement pattern
+      // already fixed once this session for the connect-time greeting (see maybeSpeakAgentWelcome), just on the
+      // mode-switch introduction instead.
       speakText(line, selectedLanguage, undefined, { natural: true });
     }
     introducedModeRef.current = mode;
@@ -3700,9 +3849,9 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               <>
                 <div className="text-center">
                   <h1 className="text-xl font-bold text-[#111827]">Which would you like to explore?</h1>
-                  <p className="text-sm text-slate-500">One voice assistant, two demo products. You can switch any time from here.</p>
+                  <p className="text-sm text-slate-500">{LENDING_DEMO_ENABLED ? 'One voice assistant, two demo products. You can switch any time from here.' : 'One voice assistant for your life insurance proposal.'}</p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-3xl" data-testid="industry-tiles">
+                <div className={`grid gap-4 w-full ${LENDING_DEMO_ENABLED ? 'grid-cols-1 sm:grid-cols-2 max-w-3xl' : 'grid-cols-1 max-w-md'}`} data-testid="industry-tiles">
                   <button
                     id="industry-tile-insurance"
                     onClick={() => {
@@ -3710,15 +3859,22 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                       setBaseSumAssured('1.5cr');
                       setHomeStep(2);
                     }}
-                    className="flex flex-col items-start justify-start text-left rounded-2xl border-2 border-slate-200 hover:border-[#DA291C] bg-white p-5 shadow-sm transition-colors"
+                    className="group flex flex-col items-start justify-start text-left rounded-2xl border-2 border-slate-200 hover:border-[#DA291C] bg-white p-6 shadow-sm hover:shadow-md transition-all"
                   >
-                    <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Insurance</div>
+                    <span className="flex size-10 items-center justify-center rounded-xl bg-[#FEECEB] text-[#DA291C] group-hover:bg-[#DA291C] group-hover:text-white transition-colors">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <path d="M12 2.5 4.5 5.5V11c0 5.25 3.3 9.15 7.5 10.5 4.2-1.35 7.5-5.25 7.5-10.5V5.5L12 2.5Z" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" />
+                        <path d="m9 12 2 2 4-4.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    </span>
+                    <div className="mt-3 text-[11px] font-bold uppercase tracking-wide text-slate-500">Insurance</div>
                     <div className="text-base font-bold text-[#0f172a]">Life insurance policy</div>
                     <p className="mt-1 text-sm text-slate-600">
                       Apply for a term life policy, or have Integrity Guardian review a proposed policy against IRDAI rules and your application.
                     </p>
                     <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">Explore insurance →</span>
                   </button>
+                  {LENDING_DEMO_ENABLED && (
                   <button
                     id="industry-tile-lending"
                     onClick={() => {
@@ -3740,6 +3896,33 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     </p>
                     <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">Explore lending →</span>
                   </button>
+                  )}
+                </div>
+                <div className="w-full max-w-3xl rounded-2xl border border-slate-200/80 bg-gradient-to-b from-slate-50 to-white p-5 text-center">
+                  <div className="flex items-center justify-center gap-2">
+                    {MODEL_PROVIDER_PUBLIC === 'vertex' && (
+                      <span className="flex items-center gap-1 rounded-full bg-white px-1.5 py-1 shadow-sm ring-1 ring-slate-200">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src="/brand/gemini-spark.svg" alt="" width={18} height={18} className="shrink-0" />
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src="/brand/google-g.svg" alt="" width={18} height={18} className="shrink-0" />
+                      </span>
+                    )}
+                    <span className="text-xs font-semibold text-slate-700">{wording('runtimeTitle')}</span>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+                    {runtimeStrip().split(' · ').map((m) => (
+                      <span key={m} className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600">{m}</span>
+                    ))}
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+                    {'Review → Resolve → Regenerate → Review again'.split(' → ').map((step, i, steps) => (
+                      <span key={step} className="flex items-center gap-1.5">
+                        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-600">{step}</span>
+                        {i < steps.length - 1 && <span className="text-slate-300" aria-hidden="true">→</span>}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               </>
             )}
@@ -3820,10 +4003,31 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     <span className="mt-3 inline-block text-sm font-semibold text-[#DA291C]">{industry === 'lending' ? 'Review my loan agreement →' : 'Review my policy →'}</span>
                   </button>
                 </div>
-                <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-4 text-center text-xs text-slate-500">
-                  <div className="font-semibold text-slate-700">{wording('runtimeTitle')}</div>
-                  {runtimeStrip()}
-                  <div className="mt-1 text-slate-600">Review → Resolve → Regenerate → Review again</div>
+                <div className="w-full max-w-3xl rounded-2xl border border-slate-200/80 bg-gradient-to-b from-slate-50 to-white p-5 text-center">
+                  <div className="flex items-center justify-center gap-2">
+                    {MODEL_PROVIDER_PUBLIC === 'vertex' && (
+                      <span className="flex items-center gap-1 rounded-full bg-white px-1.5 py-1 shadow-sm ring-1 ring-slate-200">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src="/brand/gemini-spark.svg" alt="" width={18} height={18} className="shrink-0" />
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src="/brand/google-g.svg" alt="" width={18} height={18} className="shrink-0" />
+                      </span>
+                    )}
+                    <span className="text-xs font-semibold text-slate-700">{wording('runtimeTitle')}</span>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+                    {runtimeStrip().split(' · ').map((m) => (
+                      <span key={m} className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600">{m}</span>
+                    ))}
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+                    {'Review → Resolve → Regenerate → Review again'.split(' → ').map((step, i, steps) => (
+                      <span key={step} className="flex items-center gap-1.5">
+                        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-600">{step}</span>
+                        {i < steps.length - 1 && <span className="text-slate-300" aria-hidden="true">→</span>}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               </>
             )}
@@ -5019,7 +5223,9 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
               </div>
 
               {/* Aadhaar OTP e-KYC and PAN/CIBIL check: optional, text-only verification, alongside the document-scan path above */}
+              {(AADHAAR_EKYC_DEMO_ENABLED || industry === 'lending') && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {AADHAAR_EKYC_DEMO_ENABLED && (
                 <div id="field-aadhaar-otp" className="p-3 rounded-xl border border-slate-200 bg-white text-xs space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-slate-800">Aadhaar e-KYC (OTP)</span>
@@ -5077,6 +5283,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                     <p className="text-[11px] text-slate-500">Name, date of birth and address were fetched from UIDAI and filled above where blank.</p>
                   )}
                 </div>
+                )}
 
                 {/* CIBIL/credit score is a lending-underwriting concept (loan repayment risk) with no place in
                     life insurance underwriting (health risk) -- lending-only (reported live 26 Nov 2026 as
@@ -5109,6 +5316,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                 </div>
                 )}
               </div>
+              )}
 
               <div className="flex justify-end pt-1.5 border-t border-slate-100">
                 <button

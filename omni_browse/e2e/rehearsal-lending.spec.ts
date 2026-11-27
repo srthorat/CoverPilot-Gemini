@@ -87,7 +87,7 @@ test('REHEARSAL-LND The lending flow, start to finish', async () => {
       await expect(page.getByRole('button', { name: /Review my loan agreement/ })).toBeVisible();
       await page.getByRole('button', { name: /Apply for a loan/ }).click();
       await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
-      await expect(page.getByText(/Live session connected/)).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByText(/^(OmniCB|Integrity Guardian): /)).toBeVisible({ timeout: 60_000 });
       await page.waitForTimeout(3000);
     });
 

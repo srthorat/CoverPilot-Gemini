@@ -104,7 +104,7 @@ test.beforeAll(async ({ browser }) => {
 test('AC-01 Customer explicitly accepts the co-browsing invitation', async () => {
   await expect(page.getByRole('button', { name: /Accept and start co-browsing/ })).toBeVisible();
   await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
-  await expect(page.getByText(/Live session connected/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^(OmniCB|Integrity Guardian): /)).toBeVisible({ timeout: 60_000 });
   await page.waitForTimeout(3000);
 });
 
@@ -341,11 +341,11 @@ test('AC-15 A paused proposal resumes on another browser with its code and resum
   await other.getByTestId('vault-resume-id').fill(id);
   await other.getByTestId('vault-resume-key').fill('AAAAA-AAAAA');
   await other.getByTestId('vault-resume-button').click();
-  await expect(other.getByTestId('vault-error')).toContainText(/That key does not match this proposal/, { timeout: 60_000 });
+  await expect(other.getByTestId('vault-error')).toContainText(/That key does not match this application/, { timeout: 60_000 });
   // An unknown code says so, without claiming anything about keys.
   await other.getByTestId('vault-resume-id').fill('NXP-AAAAAAAA');
   await other.getByTestId('vault-resume-button').click();
-  await expect(other.getByTestId('vault-error')).toContainText(/No saved proposal with that code/, { timeout: 30_000 });
+  await expect(other.getByTestId('vault-error')).toContainText(/No saved application with that code/, { timeout: 30_000 });
 
   // The right code and key restore the draft.
   await other.getByTestId('vault-resume-id').fill(id);

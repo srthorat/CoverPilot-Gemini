@@ -108,7 +108,7 @@ test('A11Y-03 The Resume session banner is announced, scannable and works from t
   test.setTimeout(150_000);
   await startNewPolicy(page);
   await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
-  await expect(page.getByText(/Live session connected/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^(OmniCB|Integrity Guardian): /)).toBeVisible({ timeout: 60_000 });
   await page.evaluate(() => localStorage.setItem('nexasure.idleMs', '15000'));
   const banner = page.getByTestId('idle-paused');
   await expect(banner).toBeVisible({ timeout: 60_000 });
@@ -125,7 +125,7 @@ test('A11Y-04 The Confirm and Undo card is announced and can be used from the ke
   test.setTimeout(180_000);
   await startNewPolicy(page);
   await page.getByRole('button', { name: /Accept and start co-browsing/ }).click();
-  await expect(page.getByText(/Live session connected/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^(OmniCB|Integrity Guardian): /)).toBeVisible({ timeout: 60_000 });
   await page.waitForTimeout(3000);
   await page.getByTestId('ask-input').fill('I do not use tobacco in any form.');
   await page.getByTestId('ask-button').click();
