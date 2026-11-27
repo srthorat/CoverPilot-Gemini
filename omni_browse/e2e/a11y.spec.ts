@@ -62,7 +62,8 @@ test('A11Y-01 Axe scan of the choice screen, Step 1, the gate message, Steps 2 t
   await page.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
   await expect(page.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 40_000 });
   await scan(page, 'Guardian (document loaded)');
-  await page.getByRole('button', { name: 'Run Integrity Guardian' }).click();
+  // The review now starts on its own the moment the document is ready (no separate "Run Integrity Guardian"
+  // click): the button already reads "Reviewing..." by this point.
   const checks = page.getByText('Checks against your application and the rules').locator('xpath=..');
   await expect(checks).toContainText(/10 days of grace/, { timeout: 120_000 });
   await scan(page, 'Guardian (findings)');

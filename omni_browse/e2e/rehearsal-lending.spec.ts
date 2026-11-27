@@ -167,7 +167,7 @@ test('REHEARSAL-LND The lending flow, start to finish', async () => {
     await beat('Guardian reviews the sample loan agreement and finds the planted problems', '1:35-2:25', async () => {
       await page.getByRole('button', { name: 'Sample proposed loan agreement (with issues)' }).click();
       await expect(page.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 30_000 });
-      await page.getByRole('button', { name: 'Run Integrity Guardian' }).click();
+      // The review now starts on its own the moment the document is ready; no separate click.
       const checks = page.getByText('Checks against your application and the rules').locator('xpath=..');
       try {
         await expect(checks).toContainText(/interest rate of/, { timeout: 120_000 });

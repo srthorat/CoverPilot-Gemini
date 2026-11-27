@@ -48,8 +48,8 @@ test('GUARDIAN loop: every run shows its findings, or says clearly why not', asy
       await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
       await page.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
       await expect(page.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 30_000 });
+      // The review now starts on its own the moment the document is ready; no separate click.
       const clickedAt = Date.now();
-      await page.getByRole('button', { name: 'Run Integrity Guardian' }).click();
       const deadline = clickedAt + WAIT_MS;
       while (Date.now() < deadline) {
         const text = await page.evaluate(() => document.body.innerText);

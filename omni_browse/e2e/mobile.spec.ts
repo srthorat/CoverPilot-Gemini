@@ -69,9 +69,11 @@ for (const phone of PHONES) {
       await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
       await page.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
       await expect(page.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 40_000 });
+      // The review now starts on its own the moment the document is ready; no separate click, just scroll
+      // the (now "Reviewing..."/"Review again") button into view for the layout snapshot.
+      const guardianActionBtn = page.getByRole('button', { name: /Run Integrity Guardian|Reviewing|Review again/ });
+      await guardianActionBtn.scrollIntoViewIfNeeded();
       await note('Guardian before review');
-      await page.getByRole('button', { name: 'Run Integrity Guardian' }).scrollIntoViewIfNeeded();
-      await page.getByRole('button', { name: 'Run Integrity Guardian' }).click();
       const checks = page.getByText('Checks against your application and the rules').locator('xpath=..');
       await expect(checks).toContainText(/10 days of grace/, { timeout: 120_000 });
       await note('Guardian findings');

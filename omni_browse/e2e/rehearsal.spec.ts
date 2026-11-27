@@ -166,7 +166,7 @@ test('REHEARSAL The 3-minute flow in support/docs/DEMO_SCRIPT.md, start to finis
     await beat('Guardian reviews the sample proposed policy and finds the planted problems', '1:35-2:25', async () => {
       await page.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
       await expect(page.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 30_000 });
-      await page.getByRole('button', { name: 'Run Integrity Guardian' }).click();
+      // The review now starts on its own the moment the document is ready; no separate click.
       const checks = page.getByText('Checks against your application and the rules').locator('xpath=..');
       try {
         await expect(checks).toContainText(/sum assured of/, { timeout: 120_000 });

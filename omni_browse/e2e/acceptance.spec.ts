@@ -259,7 +259,7 @@ test('EX-02 Integrity Guardian finds the planted problems in a proposed policy, 
   await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
   await page.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
   await expect(page.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 30_000 });
-  await page.getByRole('button', { name: 'Run Integrity Guardian' }).click();
+  // The review now starts on its own the moment the document is ready; no separate click.
   const checks = page.getByText('Checks against your application and the rules').locator('xpath=..');
   await expect(checks).toContainText(/sum assured of ₹1,00,00,000 but your application has 1.5 crore/, { timeout: 120_000 });
   await expect(checks).toContainText(/monthly premium of ₹1,180 but your application shows ₹1,050/);
@@ -386,12 +386,13 @@ test('AC-22 A failed or slow review is explained and can be retried, and a late 
   const forgetReviews = () => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('nexasure.review.')).forEach((k) => sessionStorage.removeItem(k)));
   await forgetReviews();
   await page.getByRole('tab', { name: /Integrity Guardian: review/ }).click();
-  await page.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
-  await expect(page.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 30_000 });
 
   // 1. A failure is explained in plain words, shows nothing invented, and offers Try again.
+  // The review now starts on its own the moment the document is ready, so the mock has to be registered
+  // before the document loads to catch that first automatic request (there is no separate click to hook).
   await page.route('**/api/guardian', (r) => r.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'The review model did not answer in time' }) }));
-  await page.getByRole('button', { name: 'Run Integrity Guardian' }).click();
+  await page.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
+  await expect(page.getByText(/4 pages, read in your browser/)).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(/Review failed \(no fallback\)/)).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('review-retry')).toBeVisible();
   await expect(page.getByText(/Reviewed by /)).toHaveCount(0);
@@ -399,6 +400,7 @@ test('AC-22 A failed or slow review is explained and can be retried, and a late 
   await forgetReviews();
 
   // 2. A slow review says it is still working after 30 s, then completes (the real model answers after the delay).
+  // review-retry is a manual action (the auto-start effect only fires once, from 'idle'), so this one still clicks.
   await page.route('**/api/guardian', async (r) => {
     await new Promise((res) => setTimeout(res, 33_000));
     await r.continue();
@@ -411,19 +413,21 @@ test('AC-22 A failed or slow review is explained and can be retried, and a late 
   await forgetReviews();
 
   // 3. A review still running for one document must not show its answer after another document is chosen.
-  await page.getByRole('button', { name: 'Sample policy', exact: true }).click();
-  await expect(page.getByText(/sample-policy\.pdf: \d+ pages, read in your browser/)).toBeVisible({ timeout: 30_000 });
+  // Both documents now auto-start their own review on load, so this proves the run-id guard (runGuardian in
+  // InsuranceApp.tsx) discards the first (abandoned) document's late answer rather than that no review ran
+  // at all: the second document gets its OWN genuine review, distinguishable by its planted-issues content.
   await page.route('**/api/guardian', async (r) => {
     await new Promise((res) => setTimeout(res, 8_000));
     await r.continue().catch(() => {});
   });
-  await page.getByRole('button', { name: 'Run Integrity Guardian' }).click();
-  await expect(page.getByTestId('review-running')).toBeVisible();
+  await page.getByRole('button', { name: 'Sample policy', exact: true }).click();
+  await expect(page.getByText(/sample-policy\.pdf: \d+ pages, read in your browser/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('review-running')).toBeVisible(); // this document's own review auto-started
   await page.getByRole('button', { name: 'Sample proposed policy (with issues)' }).click();
   await expect(page.getByText(/sample-policy-with-issues\.pdf: 4 pages, read in your browser/)).toBeVisible({ timeout: 30_000 });
-  await page.waitForTimeout(14_000); // long enough for the abandoned request's answer to have arrived
-  await expect(page.getByText(/Reviewed by /)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Run Integrity Guardian' })).toBeVisible();
+  await expect(page.getByText(/Reviewed by /)).toBeVisible({ timeout: 60_000 });
+  const checksAfterSwitch = page.getByText('Checks against your application and the rules').locator('xpath=..');
+  await expect(checksAfterSwitch).toContainText(/sum assured of ₹1,00,00,000 but your application has 1.5 crore/); // the second document's own findings, not a leaked clean result from the first
   await page.unroute('**/api/guardian');
 });
 
