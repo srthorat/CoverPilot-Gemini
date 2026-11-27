@@ -1,0 +1,99 @@
+import { expect, test, type Page } from '@playwright/test';
+import { fillStep1, startNewPolicy } from './helpers';
+
+// Covers the two admin pages (/admin, the anonymous funnel view, and /admin/leads, the follow-up list):
+// the key-gate (locked, wrong key, right key), the cross-navigation link between them, and — the thing
+// leads.spec.ts does not check — that the leads table actually surfaces per-session detail: which step a
+// session reached and why it stopped (Pause button vs. tab closed/navigated away without pausing).
+// Needs the running server's own ADMIN_KEY, same as leads.spec.ts:
+//   ADMIN_KEY=<value from the running server's env> npx playwright test e2e/admin.spec.ts
+// No live voice session and no live model call: everything here is typing, clicking and direct API reads.
+
+const ADMIN_KEY = process.env.ADMIN_KEY;
+
+async function unlock(page: Page, key: string) {
+  await page.getByTestId('admin-key-input').fill(key);
+  await page.getByTestId('admin-unlock').click();
+}
+
+async function leadsFor(page: Page, match: (l: Record<string, any>) => boolean): Promise<Record<string, any> | undefined> {
+  const res = await page.request.get(`/api/leads?key=${encodeURIComponent(ADMIN_KEY!)}`);
+  expect(res.ok()).toBeTruthy();
+  const body = (await res.json()) as { leads: Array<Record<string, any>> };
+  return body.leads.find(match);
+}
+
+test.describe('admin pages', () => {
+  test.beforeEach(() => {
+    test.skip(!ADMIN_KEY, "Needs ADMIN_KEY set to the running server's admin key");
+  });
+
+  test('ADMIN-01: wrong key is rejected, right key unlocks, and the two admin pages cross-link', async ({ page }) => {
+    await page.goto('/admin');
+    await expect(page.getByTestId('admin-key-input')).toBeVisible();
+    await unlock(page, 'not-the-right-key');
+    await expect(page.getByText('Wrong key.')).toBeVisible();
+
+    await unlock(page, ADMIN_KEY!);
+    await expect(page.getByRole('heading', { name: 'CoverPilot admin' }).or(page.getByText('CoverPilot admin'))).toBeVisible();
+    await expect(page.getByText('Funnel: sessions reaching each step')).toBeVisible();
+
+    const toLeads = page.getByRole('link', { name: /Leads/ });
+    await expect(toLeads).toBeVisible();
+    await toLeads.click();
+    await expect(page).toHaveURL(/\/admin\/leads$/);
+    // The stored key carries over (same localStorage key), so /admin/leads should already be unlocked.
+    await expect(page.getByTestId('leads-table')).toBeVisible({ timeout: 10_000 });
+
+    const toFunnel = page.getByRole('link', { name: /Funnel/ });
+    await expect(toFunnel).toBeVisible();
+    await toFunnel.click();
+    await expect(page).toHaveURL(/\/admin$/);
+  });
+
+  test('ADMIN-02: a paused session shows its step and "Clicked Pause" as the reason it left', async ({ page, context }) => {
+    await startNewPolicy(page);
+    await fillStep1(page);
+    await page.waitForTimeout(1500);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    const draftId = ((await page.getByTestId('vault-id').innerText()) || '').trim();
+    await expect(page.getByTestId('vault-id')).not.toBeEmpty();
+
+    await expect.poll(async () => (await leadsFor(page, (l) => l.draftId === draftId))?.reason, { timeout: 15_000 }).toBe('pause_button');
+
+    // Check the admin view from a separate tab: navigating the customer's own tab away would itself trigger
+    // its pagehide listener and re-report this same session as reason tab_closed, masking what we're testing.
+    const admin = await context.newPage();
+    await admin.goto('/admin/leads');
+    await unlock(admin, ADMIN_KEY!);
+    const row = admin.locator(`[data-testid="lead-row"][data-draft-id="${draftId}"]`);
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    await expect(row).toContainText('Applicant profile'); // step 1
+    await expect(row).toContainText('Clicked Pause');
+  });
+
+  test('ADMIN-03: a session that is left without pausing (tab closed/navigated away) shows "Left without pausing"', async ({ page }) => {
+    await startNewPolicy(page);
+    await fillStep1(page);
+    await page.waitForTimeout(1500);
+    const before = Date.now();
+    // Navigating away fires the same pagehide signal a real tab close sends (see InsuranceApp.tsx's
+    // pagehide/visibilitychange listener) — more reliable to trigger from an automated browser than an
+    // actual CDP page close, which does not always run page-lifecycle listeners.
+    await page.goto('about:blank');
+
+    await expect
+      .poll(
+        async () => {
+          const lead = await leadsFor(page, (l) => l.name === 'Priya Sharma' && l.reason === 'tab_closed' && l.capturedAt >= before - 1000);
+          return lead?.reason;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe('tab_closed');
+
+    await page.goto('/admin/leads');
+    await unlock(page, ADMIN_KEY!);
+    await expect(page.getByText('Left without pausing').first()).toBeVisible({ timeout: 15_000 });
+  });
+});

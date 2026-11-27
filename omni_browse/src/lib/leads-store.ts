@@ -16,6 +16,10 @@ export interface LeadRecord {
   industry: 'insurance' | 'lending';
   lang: string;
   step: number;
+  // Which capture point produced this row, i.e. why the session stopped: an explicit click on the Pause
+  // button, or the tab closing/navigating away/going to background without one. Set once per capture; a
+  // later capture for the same session overwrites it with whatever triggered that one.
+  reason: 'pause_button' | 'tab_closed';
   status: 'paused' | 'resumed' | 'converted';
   capturedAt: number;
   resumedAt?: number;
@@ -102,6 +106,7 @@ export function recordLead(input: {
   step?: unknown;
   industry?: unknown;
   lang?: unknown;
+  reason?: unknown;
 }): boolean {
   loadFromDisk();
   const sessionId = typeof input.sessionId === 'string' ? input.sessionId : '';
@@ -116,6 +121,7 @@ export function recordLead(input: {
   const industry = input.industry === 'lending' ? 'lending' : 'insurance';
   const lang = typeof input.lang === 'string' ? input.lang.slice(0, 8) : 'en';
   const step = typeof input.step === 'number' && Number.isInteger(input.step) && input.step >= 1 && input.step <= 5 ? input.step : 1;
+  const reason = input.reason === 'pause_button' ? 'pause_button' : 'tab_closed';
   const draftId = typeof input.draftId === 'string' && DRAFT_ID.test(input.draftId) ? input.draftId : existing?.draftId;
 
   // The same draftId can end up on more than one row (e.g. a customer resumes in a new browser, which gets
@@ -132,6 +138,7 @@ export function recordLead(input: {
     industry,
     lang,
     step,
+    reason,
     status: 'paused',
     capturedAt: Date.now(),
     resumedAt: existing?.resumedAt,

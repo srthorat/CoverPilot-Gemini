@@ -25,6 +25,7 @@ export function reportLead(opts: {
   step: number;
   industry: 'insurance' | 'lending';
   lang: string;
+  reason: 'pause_button' | 'tab_closed';
 }): void {
   send({ sessionId: getSessionId(), ...opts });
 }

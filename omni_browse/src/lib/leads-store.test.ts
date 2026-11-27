@@ -24,6 +24,15 @@ test('an invalid mobile is dropped (treated as absent) but a name alone is still
   assert.equal(getLeads()[0].mobile, '');
 });
 
+test('reason defaults to tab_closed when absent or not the recognized pause_button value, and is captured when valid', () => {
+  recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en' });
+  assert.equal(getLeads()[0].reason, 'tab_closed');
+  recordLead({ sessionId: 's2', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en', reason: 'something-else' });
+  assert.equal(getLeads().find((l) => l.sessionId === 's2')!.reason, 'tab_closed');
+  recordLead({ sessionId: 's3', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en', reason: 'pause_button' });
+  assert.equal(getLeads().find((l) => l.sessionId === 's3')!.reason, 'pause_button');
+});
+
 test('upserts by sessionId: a second capture for the same session overwrites, not appends', () => {
   recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '9876543210', step: 2, industry: 'insurance', lang: 'en' });
   recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '9876543210', step: 4, industry: 'insurance', lang: 'hi' });

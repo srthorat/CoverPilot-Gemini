@@ -16,14 +16,16 @@ const browser = (process.env.BROWSER || 'chromium') as 'chromium' | 'firefox' | 
 // live voice session, no live model call — so it runs in this same no-spend group.
 // `e2e/leads.spec.ts` covers session lead capture (pause/resume/payment) the same way: typing and clicking
 // only, no live voice session, no live model call.
+// `e2e/admin.spec.ts` covers the /admin and /admin/leads pages (key-gate, cross-navigation, per-session
+// step and drop-off reason) the same way: typing, clicking and direct API reads, no live voice or model call.
 // The `-lending` siblings (e2e/acceptance-lending.spec.ts, voice-lending.spec.ts, rehearsal-lending.spec.ts,
 // language-lending.spec.ts, speech-hi-mr-lending.spec.ts, shield-lending.spec.ts) are the lending-segment
 // equivalents of the live-spend suites above: same grouping, named the same way.
 const named = process.argv.join(' ');
 const testMatch = /voice(-lending)?\.spec|rehearsal(-lending)?\.spec|capacity\.spec|language(-lending)?\.spec|language-switch\.spec|speech-hi-mr(-lending)?\.spec/.test(named)
   ? /(voice(-lending)?|rehearsal(-lending)?|capacity|language(-lending)?|language-switch|speech-hi-mr(-lending)?)\.spec\.ts/
-  : /crossbrowser\.spec|mobile\.spec|a11y\.spec|shield(-lending)?\.spec|segments\.spec|leads\.spec/.test(named)
-  ? /(crossbrowser|mobile|a11y|shield(-lending)?|segments|leads)\.spec\.ts/
+  : /crossbrowser\.spec|mobile\.spec|a11y\.spec|shield(-lending)?\.spec|segments\.spec|leads\.spec|admin\.spec/.test(named)
+  ? /(crossbrowser|mobile|a11y|shield(-lending)?|segments|leads|admin)\.spec\.ts/
   : /acceptance(-lending)?\.spec\.ts/;
 
 export default defineConfig({

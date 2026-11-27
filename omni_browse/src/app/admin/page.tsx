@@ -102,10 +102,11 @@ export default function AdminPage() {
               onChange={(e) => setKeyInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && unlock()}
               aria-label="Admin key"
+              data-testid="admin-key-input"
               className="w-full px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-[#0f172a]"
               placeholder="Admin key"
             />
-            <button type="button" onClick={unlock} className="w-full px-3 py-2 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white font-semibold text-sm transition-colors">
+            <button type="button" onClick={unlock} data-testid="admin-unlock" className="w-full px-3 py-2 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white font-semibold text-sm transition-colors">
               Unlock
             </button>
             {error && error !== 'Unauthorized' && <p className="text-xs text-red-600">{error}</p>}

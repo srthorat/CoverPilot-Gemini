@@ -17,6 +17,7 @@ interface Lead {
   industry: 'insurance' | 'lending';
   lang: string;
   step: number;
+  reason: 'pause_button' | 'tab_closed';
   status: 'paused' | 'resumed' | 'converted';
   capturedAt: number;
   resumedAt?: number;
@@ -24,6 +25,11 @@ interface Lead {
 }
 
 const STEP_NAMES = ['Applicant profile', 'Cover and riders', 'Nomination', 'Medical disclosures', 'Binding and receipt'];
+
+const REASON_LABEL: Record<Lead['reason'], string> = {
+  pause_button: 'Clicked Pause',
+  tab_closed: 'Left without pausing',
+};
 
 const STATUS_STYLE: Record<Lead['status'], string> = {
   paused: 'bg-amber-50 text-amber-700 border-amber-200',
@@ -111,10 +117,11 @@ export default function AdminLeadsPage() {
               onChange={(e) => setKeyInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && unlock()}
               aria-label="Admin key"
+              data-testid="admin-key-input"
               className="w-full px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-[#0f172a]"
               placeholder="Admin key"
             />
-            <button type="button" onClick={unlock} className="w-full px-3 py-2 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white font-semibold text-sm transition-colors">
+            <button type="button" onClick={unlock} data-testid="admin-unlock" className="w-full px-3 py-2 rounded-lg bg-[#DA291C] hover:bg-[#B91C1C] text-white font-semibold text-sm transition-colors">
               Unlock
             </button>
             {error && error !== 'Unauthorized' && <p className="text-xs text-red-600">{error}</p>}
@@ -153,13 +160,14 @@ export default function AdminLeadsPage() {
       ) : (
         <section className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-xs" data-testid="leads-table">
               <thead className="text-slate-500">
                 <tr>
                   <th className="pr-3 pb-1">Name</th>
                   <th className="pr-3 pb-1">Mobile</th>
                   <th className="pr-3 pb-1">Product</th>
                   <th className="pr-3 pb-1">Step reached</th>
+                  <th className="pr-3 pb-1">Why they left</th>
                   <th className="pr-3 pb-1">Language</th>
                   <th className="pr-3 pb-1">Status</th>
                   <th className="pb-1">Last activity</th>
@@ -167,11 +175,12 @@ export default function AdminLeadsPage() {
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {leads.map((l) => (
-                  <tr key={l.sessionId}>
+                  <tr key={l.sessionId} data-testid="lead-row" data-draft-id={l.draftId || ''}>
                     <td className="pr-3 py-1 text-[#0f172a]">{l.name || '—'}</td>
                     <td className="pr-3 py-1 font-mono text-[#0f172a]">{l.mobile || '—'}</td>
                     <td className="pr-3 py-1 capitalize text-[#0f172a]">{l.industry}</td>
                     <td className="pr-3 py-1 text-[#0f172a]">{STEP_NAMES[l.step - 1] ?? l.step}</td>
+                    <td className="pr-3 py-1 text-slate-600">{REASON_LABEL[l.reason] ?? l.reason}</td>
                     <td className="pr-3 py-1 text-[#0f172a]">{l.lang}</td>
                     <td className="pr-3 py-1">
                       <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${STATUS_STYLE[l.status]}`}>{l.status}</span>

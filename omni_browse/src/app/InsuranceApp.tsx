@@ -605,7 +605,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       if (snap.paid) return;
       if (!snap.name && !/^[6-9]\d{9}$/.test(snap.mobile)) return;
       capturedThisHide = true;
-      reportLead({ draftId: snap.draftId || undefined, name: snap.name, mobile: snap.mobile, step: snap.step, industry: snap.industry, lang: snap.lang });
+      reportLead({ draftId: snap.draftId || undefined, name: snap.name, mobile: snap.mobile, step: snap.step, industry: snap.industry, lang: snap.lang, reason: 'tab_closed' });
       track('proposal_paused', { step: snap.step, lang: snap.lang, meta: { industry: snap.industry } });
     };
     const onVisibility = () => {
@@ -2959,7 +2959,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const pauseProposal = async () => {
     if (!draftId) return;
     if (payment.status !== 'paid' && (profile.fullName || /^[6-9]\d{9}$/.test(profile.mobileNumber))) {
-      reportLead({ draftId, name: profile.fullName, mobile: profile.mobileNumber, step: activeStep, industry, lang: selectedLanguage });
+      reportLead({ draftId, name: profile.fullName, mobile: profile.mobileNumber, step: activeStep, industry, lang: selectedLanguage, reason: 'pause_button' });
       track('proposal_paused', { step: activeStep, lang: selectedLanguage, meta: { industry } });
     }
     const saved = draftHasContent ? saveDraft(draftId, { ...draftSnapshot(), idsSealed: await sealIds(idNumbers()) }, activeStep) : true;
