@@ -87,12 +87,24 @@ export function recordEvent(input: { event?: unknown; sessionId?: unknown; step?
   return true;
 }
 
+export interface DropOff {
+  fromStep: number;
+  toStep: number;
+  fromCount: number;
+  toCount: number;
+  /** Share of sessions at fromStep that never reached toStep, 0-100. */
+  dropPct: number;
+}
+
 export interface TelemetrySummary {
   totalEvents: number;
   sessions: number;
   activeSessionsLast5Min: number;
   /** Sessions that reached AT LEAST step N, for N 1..5 — the funnel; the gap between steps is the drop-off. */
   funnel: Record<number, number>;
+  /** The single step-to-step transition that loses the largest share of sessions, or null if there are too
+   * few sessions past step 1 to say anything. The number everything else on the funnel page explains. */
+  biggestDropOff: DropOff | null;
   eventCounts: Record<string, number>;
   ocr: { attempts: number; ok: number; failed: number };
   guardianOpens: number;
@@ -101,6 +113,8 @@ export interface TelemetrySummary {
   payment: { submitted: number; succeeded: number };
   esign: { otpSent: number; signed: number };
   recent: TelemetryEvent[];
+  /** One row per session, most recently active first — see listRecentSessions. */
+  recentSessions: SessionSignals[];
 }
 
 export function getSummary(recentLimit = 200): TelemetrySummary {
@@ -123,6 +137,17 @@ export function getSummary(recentLimit = 200): TelemetrySummary {
   }
   const funnel: Record<number, number> = {};
   for (let n = 1; n <= 5; n++) funnel[n] = furthestStep.filter((f) => f >= n).length;
+
+  let biggestDropOff: DropOff | null = null;
+  for (let n = 1; n <= 4; n++) {
+    const fromCount = funnel[n];
+    const toCount = funnel[n + 1];
+    if (fromCount < 3) continue; // too few sessions at this step to call a drop meaningful
+    const dropPct = Math.round(((fromCount - toCount) / fromCount) * 100);
+    if (!biggestDropOff || dropPct > biggestDropOff.dropPct) {
+      biggestDropOff = { fromStep: n, toStep: n + 1, fromCount, toCount, dropPct };
+    }
+  }
 
   const eventCounts: Record<string, number> = {};
   const languageSwitches: Record<string, number> = {};
@@ -154,6 +179,7 @@ export function getSummary(recentLimit = 200): TelemetrySummary {
     sessions: bySession.size,
     activeSessionsLast5Min,
     funnel,
+    biggestDropOff,
     eventCounts,
     ocr: { attempts: ocrAttempts, ok: ocrOk, failed: ocrAttempts - ocrOk },
     guardianOpens,
@@ -162,6 +188,7 @@ export function getSummary(recentLimit = 200): TelemetrySummary {
     payment: { submitted: paymentSubmitted, succeeded: paymentSucceeded },
     esign: { otpSent, signed },
     recent: events.slice(-recentLimit).reverse(),
+    recentSessions: listRecentSessions(20),
   };
 }
 
@@ -182,14 +209,10 @@ export interface SessionSignals {
   timeline: TelemetryEvent[];
 }
 
-/** All anonymous engagement signals for one session, joined by sessionId — the same id a lead row
- * carries, so the admin leads page can show what a lead actually did without this store ever holding
- * their name. Returns null if telemetry has no events for that session (e.g. it predates telemetry, or
- * the session never fired one). */
-export function getSessionSignals(sessionId: string): SessionSignals | null {
-  loadFromDisk();
-  const evs = events.filter((e) => e.sessionId === sessionId).sort((a, b) => a.ts - b.ts);
-  if (evs.length === 0) return null;
+/** Reduces one session's events (already sorted oldest-first) into its signals. Shared by
+ * getSessionSignals (one named session) and listRecentSessions (every session, for the admin overview) so
+ * the two never compute these numbers two different ways. */
+function summarizeSession(sessionId: string, evs: TelemetryEvent[]): SessionSignals {
   let furthestStep = 0;
   let guardianOpens = 0;
   let voiceSessions = 0;
@@ -228,6 +251,35 @@ export function getSessionSignals(sessionId: string): SessionSignals | null {
     payment: { submitted: paymentSubmitted, succeeded: paymentSucceeded },
     timeline: evs,
   };
+}
+
+/** All anonymous engagement signals for one session, joined by sessionId — the same id a lead row
+ * carries, so the admin leads page can show what a lead actually did without this store ever holding
+ * their name. Returns null if telemetry has no events for that session (e.g. it predates telemetry, or
+ * the session never fired one). */
+export function getSessionSignals(sessionId: string): SessionSignals | null {
+  loadFromDisk();
+  const evs = events.filter((e) => e.sessionId === sessionId).sort((a, b) => a.ts - b.ts);
+  if (evs.length === 0) return null;
+  return summarizeSession(sessionId, evs);
+}
+
+/** One summarized row per session, most recently active first — the admin funnel page's "what are people
+ * actually doing" view, replacing a flat per-event log (which repeats the same session many times over and
+ * reads as noise) with one line per visitor. */
+export function listRecentSessions(limit = 20): SessionSignals[] {
+  loadFromDisk();
+  const bySession = new Map<string, TelemetryEvent[]>();
+  for (const e of events) {
+    const arr = bySession.get(e.sessionId);
+    if (arr) arr.push(e);
+    else bySession.set(e.sessionId, [e]);
+  }
+  const summaries = [...bySession.entries()].map(([sessionId, evs]) =>
+    summarizeSession(sessionId, [...evs].sort((a, b) => a.ts - b.ts)),
+  );
+  summaries.sort((a, b) => b.lastTs - a.lastTs);
+  return summaries.slice(0, limit);
 }
 
 /** Test-only: clears the in-memory buffer so each test starts clean (disk is untouched). */

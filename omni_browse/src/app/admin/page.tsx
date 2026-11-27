@@ -8,12 +8,22 @@
 // admin-only theme, same as /admin/leads.
 
 import { useEffect, useRef, useState } from 'react';
+import type { SessionSignals } from '@/lib/telemetry-store';
+
+interface DropOff {
+  fromStep: number;
+  toStep: number;
+  fromCount: number;
+  toCount: number;
+  dropPct: number;
+}
 
 interface TelemetrySummary {
   totalEvents: number;
   sessions: number;
   activeSessionsLast5Min: number;
   funnel: Record<string, number>;
+  biggestDropOff: DropOff | null;
   eventCounts: Record<string, number>;
   ocr: { attempts: number; ok: number; failed: number };
   guardianOpens: number;
@@ -22,6 +32,28 @@ interface TelemetrySummary {
   payment: { submitted: number; succeeded: number };
   esign: { otpSent: number; signed: number };
   recent: { ts: number; sessionId: string; event: string; step?: number; lang?: string; meta?: Record<string, unknown> }[];
+  recentSessions: SessionSignals[];
+}
+
+/** One plain-English line per session for the "Recent sessions" view — the same engagement signals
+ * lead-insights.ts turns into a score, worded as a sentence instead of a number. */
+function describeSession(s: SessionSignals): string {
+  const parts: string[] = [`Reached ${STEP_NAMES[s.furthestStep - 1] ?? `step ${s.furthestStep}`}`];
+  if (s.ocr.attempts > 0) parts.push(`scanned ${s.ocr.attempts} doc${s.ocr.attempts > 1 ? 's' : ''} (${s.ocr.ok} ok)`);
+  if (s.guardianOpens > 0) parts.push('reviewed Guardian');
+  if (s.languageSwitches > 0) parts.push(`switched language ×${s.languageSwitches}`);
+  if (s.voiceSessions > 1) parts.push(`reconnected ×${s.voiceSessions - 1}`);
+  if (s.payment.succeeded) parts.push('paid');
+  else if (s.esign.signed) parts.push('e-signed, not yet paid');
+  return parts.join(', ');
+}
+
+function formatDuration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  return `${Math.round(m / 60)}h`;
 }
 
 interface LeadsOverview {
@@ -179,6 +211,18 @@ export default function AdminPage() {
         <p className="text-sm text-slate-500">Loading…</p>
       ) : (
         <>
+          {data.biggestDropOff && (
+            <section className="p-4 rounded-xl bg-red-50 border border-red-200">
+              <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#B91C1C] mb-1">Key insight</h2>
+              <p className="text-sm text-[#0f172a]">
+                The biggest drop-off is between <strong>Step {data.biggestDropOff.fromStep}: {STEP_NAMES[data.biggestDropOff.fromStep - 1]}</strong> and{' '}
+                <strong>Step {data.biggestDropOff.toStep}: {STEP_NAMES[data.biggestDropOff.toStep - 1]}</strong> — {data.biggestDropOff.dropPct}% of
+                sessions that reached step {data.biggestDropOff.fromStep} ({data.biggestDropOff.fromCount}) never reached step{' '}
+                {data.biggestDropOff.toStep} ({data.biggestDropOff.toCount} did).
+              </p>
+            </section>
+          )}
+
           <section className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
             {[
               ['Sessions', data.sessions],
@@ -268,33 +312,30 @@ export default function AdminPage() {
           </section>
 
           <section className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm">
-            <h2 className="text-sm font-bold mb-2 text-[#111827]">Recent events</h2>
+            <h2 className="text-sm font-bold mb-1 text-[#111827]">Recent sessions</h2>
+            <p className="text-[11px] text-slate-500 mb-2">One line per visitor, most recent first — what they actually did, not a raw event feed.</p>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="text-slate-500">
                   <tr>
-                    <th className="pr-3 pb-1">Time</th>
                     <th className="pr-3 pb-1">Session</th>
-                    <th className="pr-3 pb-1">Event</th>
-                    <th className="pr-3 pb-1">Step</th>
-                    <th className="pr-3 pb-1">Lang</th>
-                    <th className="pb-1">Meta</th>
+                    <th className="pr-3 pb-1">Active for</th>
+                    <th className="pr-3 pb-1">What happened</th>
+                    <th className="pb-1">Last seen</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {data.recent.slice(0, 50).map((e, i) => (
-                    <tr key={`${e.ts}-${i}`}>
-                      <td className="pr-3 py-1 whitespace-nowrap text-slate-500">{new Date(e.ts).toLocaleTimeString()}</td>
-                      <td className="pr-3 py-1 font-mono text-slate-500">{e.sessionId.slice(0, 8)}</td>
-                      <td className="pr-3 py-1 text-[#0f172a]">{e.event}</td>
-                      <td className="pr-3 py-1 text-[#0f172a]">{e.step ?? ''}</td>
-                      <td className="pr-3 py-1 text-[#0f172a]">{e.lang ?? ''}</td>
-                      <td className="py-1 font-mono text-slate-500">{e.meta ? JSON.stringify(e.meta) : ''}</td>
+                  {data.recentSessions.map((s) => (
+                    <tr key={s.sessionId}>
+                      <td className="pr-3 py-1.5 font-mono text-slate-500 align-top">{s.sessionId.slice(0, 8)}</td>
+                      <td className="pr-3 py-1.5 tabular-nums text-slate-500 align-top whitespace-nowrap">{formatDuration(s.durationMs)}</td>
+                      <td className="pr-3 py-1.5 text-[#0f172a] align-top">{describeSession(s)}</td>
+                      <td className="py-1.5 text-slate-500 align-top whitespace-nowrap">{new Date(s.lastTs).toLocaleTimeString()}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              {data.recent.length === 0 && <p className="text-xs text-slate-500 mt-2">No events yet.</p>}
+              {data.recentSessions.length === 0 && <p className="text-xs text-slate-500 mt-2">No sessions yet.</p>}
             </div>
           </section>
         </>

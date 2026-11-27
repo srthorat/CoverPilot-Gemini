@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getSummary, recordEvent, resetTelemetryForTests } from './telemetry-store.ts';
+import { getSummary, listRecentSessions, recordEvent, resetTelemetryForTests } from './telemetry-store.ts';
 
 beforeEach(() => {
   resetTelemetryForTests();
@@ -49,4 +49,31 @@ test('ocr, guardian, payment and esign counters tally the named events', () => {
   assert.equal(s.guardianOpens, 1);
   assert.deepEqual(s.payment, { submitted: 1, succeeded: 1 });
   assert.deepEqual(s.esign, { otpSent: 1, signed: 1 });
+});
+
+test('biggestDropOff names the step transition with the largest percentage loss, ignoring tiny samples', () => {
+  for (let i = 0; i < 10; i++) recordEvent({ event: 'step_reached', sessionId: `s${i}`, step: 1 });
+  for (let i = 0; i < 8; i++) recordEvent({ event: 'step_reached', sessionId: `s${i}`, step: 2 }); // 20% drop
+  for (let i = 0; i < 2; i++) recordEvent({ event: 'step_reached', sessionId: `s${i}`, step: 3 }); // 75% drop, the biggest
+  const { biggestDropOff } = getSummary();
+  assert.deepEqual(biggestDropOff, { fromStep: 2, toStep: 3, fromCount: 8, toCount: 2, dropPct: 75 });
+});
+
+test('biggestDropOff is null when every step has too few sessions to call a drop meaningful', () => {
+  recordEvent({ event: 'step_reached', sessionId: 's1', step: 1 });
+  recordEvent({ event: 'step_reached', sessionId: 's2', step: 1 });
+  assert.equal(getSummary().biggestDropOff, null);
+});
+
+test('listRecentSessions groups events by session, most recently active first', () => {
+  recordEvent({ event: 'step_reached', sessionId: 's1', step: 1 });
+  recordEvent({ event: 'guardian_opened', sessionId: 's1', step: 2 });
+  recordEvent({ event: 'step_reached', sessionId: 's2', step: 1 });
+  const sessions = listRecentSessions();
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[0].sessionId, 's2'); // recorded last, so most recently active
+  const s1 = sessions.find((s) => s.sessionId === 's1')!;
+  assert.equal(s1.furthestStep, 2);
+  assert.equal(s1.guardianOpens, 1);
+  assert.equal(s1.timeline.length, 2);
 });
