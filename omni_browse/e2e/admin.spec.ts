@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import fs from 'node:fs';
 import { fillStep1, startNewPolicy } from './helpers';
 
 // Covers the two admin pages (/admin, the anonymous funnel view, and /admin/leads, the follow-up list):
@@ -138,5 +139,95 @@ test.describe('admin pages', () => {
     await expect(detail).toBeVisible();
     await expect(detail.getByText('Why this score')).toBeVisible();
     await expect(detail.getByText('What exactly happened')).toBeVisible();
+  });
+
+  test('ADMIN-05: the outbound-calling workflow (call status, assignee, notes) can be set and exports to CSV, and is itself admin-gated', async ({
+    page,
+    context,
+  }) => {
+    await startNewPolicy(page);
+    await fillStep1(page);
+    await page.waitForTimeout(1500);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    const draftId = ((await page.getByTestId('vault-id').innerText()) || '').trim();
+    await expect(page.getByTestId('vault-id')).not.toBeEmpty();
+    await expect.poll(async () => (await leadsFor(page, (l) => l.draftId === draftId))?.sessionId, { timeout: 15_000 }).toBeTruthy();
+
+    // Setting the workflow fields without the admin key is refused — this mutation is admin-only, unlike
+    // a lead's own self-reported pause/resume capture, which has to stay open to the public app.
+    const unauthed = await page.request.post('/api/leads', { data: { sessionId: draftId, callStatus: 'contacted' } });
+    expect(unauthed.status()).toBe(401);
+
+    const admin = await context.newPage();
+    await admin.goto('/admin/leads');
+    await unlock(admin, ADMIN_KEY!);
+    const row = admin.locator(`[data-testid="lead-row"][data-draft-id="${draftId}"]`);
+    await expect(row).toBeVisible({ timeout: 15_000 });
+
+    await row.getByTestId('lead-call-status').selectOption('contacted');
+    await row.getByTestId('lead-assigned-to').fill('Riya');
+    await row.click();
+    const detail = admin.locator('[data-testid="lead-detail"]');
+    await detail.getByTestId('lead-notes').fill('Spoke briefly, will call back tomorrow.');
+    await detail.getByTestId('lead-notes').blur();
+
+    await expect
+      .poll(async () => (await leadsFor(admin, (l) => l.draftId === draftId))?.callStatus, { timeout: 15_000 })
+      .toBe('contacted');
+    const updated = await leadsFor(admin, (l) => l.draftId === draftId);
+    expect(updated?.assignedTo).toBe('Riya');
+    expect(updated?.notes).toBe('Spoke briefly, will call back tomorrow.');
+
+    const [download] = await Promise.all([admin.waitForEvent('download'), admin.getByTestId('export-csv-button').click()]);
+    const csvPath = await download.path();
+    expect(csvPath).toBeTruthy();
+    const csv = fs.readFileSync(csvPath!, 'utf8');
+    expect(csv).toContain('Lead ID');
+    expect(csv).toContain('Call status');
+    expect(csv).toContain('Contacted');
+    expect(csv).toContain('Riya');
+  });
+
+  test('ADMIN-06: the leads page shows a session\'s masked conversation, and reading it needs the admin key', async ({ page, context }) => {
+    const sessionId = `admin06-${Date.now()}`;
+    // A fresh, well-formed draft id each run (not a fixed one) -- repeated runs would otherwise leave
+    // several rows sharing the same draft id in the persisted leads store, making the row locator below
+    // ambiguous. No live session needed for any of this.
+    const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    const draftId = `NXP-${Array.from({ length: 8 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('')}`;
+
+    // Seed a lead and its transcript directly through the public (unauthenticated) endpoints -- this is
+    // exactly what the real app sends, just without paying for a live voice session to produce it.
+    const leadRes = await page.request.post('/api/leads', {
+      data: { sessionId, draftId, name: 'Priya Sharma', mobile: '9876543210', step: 2, industry: 'insurance', lang: 'en' },
+    });
+    expect(leadRes.ok()).toBeTruthy();
+    const line1 = await page.request.post('/api/transcript', {
+      data: { sessionId, sender: 'user', text: 'My mobile is 9876543210, what is covered?' },
+    });
+    expect(line1.ok()).toBeTruthy();
+    const line2 = await page.request.post('/api/transcript', {
+      data: { sessionId, sender: 'agent', role: 'cobrowse', text: 'Accidental death is covered up to the sum assured.' },
+    });
+    expect(line2.ok()).toBeTruthy();
+
+    // Reading it back needs the admin key, same as leads/telemetry -- this is an admin-only surface.
+    const unauthed = await page.request.get(`/api/transcript?sessionId=${sessionId}`);
+    expect(unauthed.status()).toBe(401);
+
+    const admin = await context.newPage();
+    await admin.goto('/admin/leads');
+    await unlock(admin, ADMIN_KEY!);
+    const row = admin.locator(`[data-testid="lead-row"][data-draft-id="${draftId}"]`);
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    await row.click();
+
+    const transcript = admin.locator('[data-testid="lead-transcript"]');
+    await expect(transcript).toBeVisible();
+    await expect(transcript).toContainText('Customer:');
+    await expect(transcript).toContainText('OmniCB Agent:');
+    await expect(transcript).toContainText('[mobile masked]'); // the identity number never shows up raw
+    await expect(transcript).not.toContainText('9876543210');
+    await expect(transcript).toContainText('Accidental death is covered');
   });
 });

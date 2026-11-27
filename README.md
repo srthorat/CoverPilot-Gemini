@@ -63,8 +63,9 @@ The loop is: **build the application → get the proposed document → review it
 | Benefit ladders, nominees, MWPA | Critical-illness tiers, accidental death options, waiver of premium, hospital cash; up to four nominees, minor appointee, Married Women's Property Act trust (insurance). |
 | Statutory terms drawer | Insurance: 9 clauses (Section 45, grace, free-look, suicide, disclosure, critical-illness periods, digital claims, revival, nomination/MWPA). Lending: 8 (no prepayment charge, penal charges, cooling-off, Key Facts Statement, accurate disclosure, EMI protection, grievance redressal, default conduct) — the agent opens and highlights the right one for the industry while explaining. |
 | Pause and resume, also on another device | A `NXP-` code plus a resume key shown once; the proposal is encrypted in the browser and the server stores ciphertext only. |
-| Session lead capture | Any session that pauses, is left mid-application, or otherwise hasn't paid gets a follow-up row (name/mobile, step reached, why it stopped — explicit Pause vs. tab closed/navigated away), scored low/medium/high likelihood to convert from its own engagement signals (step reached, Guardian reviewed, document scanned, came back after pausing — never conversation text), visible on an internal admin page. |
-| Admin dashboards | `/admin`: an anonymous funnel view (sessions per step, event counts, language switches, a plain-English callout naming the biggest step-to-step drop-off, and a per-session "what happened" summary in place of a raw event log — no personal data). `/admin/leads`: the follow-up list above, each row expandable into its likelihood score's reasons and session timeline. Both key-gated (`ADMIN_KEY`), 404 if unset. |
+| Session lead capture | Any session that pauses, is left mid-application, or otherwise hasn't paid gets a follow-up row (name/mobile, step reached, why it stopped — explicit Pause vs. tab closed/navigated away), scored low/medium/high likelihood to convert purely from engagement signals — step reached, Guardian reviewed, document scanned, came back after pausing. The score itself never reads conversation text; the transcript panel below is a separate, explicit admin feature. |
+| Outbound lead workflow | A lightweight calling workflow on each lead row, not a CRM: call status (pending/contacted/call back — "converted" is read from the real payment status, not settable), who it's assigned to, free-text follow-up notes, and a CSV export of the list for an outbound team. |
+| Admin dashboards | `/admin`: an anonymous funnel view (sessions per step, event counts, language switches, a plain-English callout naming the biggest step-to-step drop-off, and a per-session "what happened" summary in place of a raw event log — no personal data). `/admin/leads`: the follow-up list and workflow above, each row expandable into its likelihood score's reasons, session timeline, and the session's own masked conversation transcript (see [Privacy](#privacy-what-leaves-the-browser)). Both key-gated (`ADMIN_KEY`), 404 if unset. |
 | Knowledge bases from sources | Passages per role written from regulatory circulars and statute, with a sources list and an explicit "unverified" list in `voice-agent-py/knowledge/`. |
 | Underwriter hand-off | Medical or override questions get a boundary answer and become a case (identity numbers masked) on the presenter panel. |
 | Presenter panel | Live transcript, per-turn latency, which model answered, calls and tokens per model, Guardian progress. |
@@ -109,9 +110,9 @@ flowchart LR
   end
 
   subgraph Node["Next.js server (server.mjs, port 3000)"]
-    API["API routes: /api/ocr /api/sam /api/locate-ids<br/>/api/guardian /api/audit /api/policy-card<br/>/api/tts /api/ice-servers<br/>/api/vault /api/leads /api/telemetry"]
+    API["API routes: /api/ocr /api/sam /api/locate-ids<br/>/api/guardian /api/audit /api/policy-card<br/>/api/tts /api/ice-servers<br/>/api/vault /api/leads /api/telemetry /api/transcript"]
     VAULT[("encrypted vault<br/>(ciphertext only)")]
-    LEADS[("leads + telemetry<br/>(separate stores)")]
+    LEADS[("leads + telemetry + transcript<br/>(separate stores)")]
   end
 
   subgraph Py["Python voice agent (Pipecat, port 7860, same container)"]
@@ -200,13 +201,13 @@ Only 3.x models are used. Thinking is off on every request-response call (`VERTE
 
 ## Privacy: what leaves the browser
 
-| Stays on the device | Goes to Google | Never saved or sent |
-|---|---|---|
-| The sharp identity-document image; policy/loan PDF text before masking; the generated draft PDF; the resume key; the plaintext of a paused proposal | Blurred copies of ID documents; the redacted document image (name, date of birth, address and PIN are readable on it, because the form is filled from them); masked policy/loan text; form state as JSON; screenshots of the form with sensitive elements removed | Aadhaar, PAN and mobile numbers typed by the customer; the e-signature; the payment |
+| Stays on the device | Goes to Google | Goes to our own server (admin-only) | Never saved or sent |
+|---|---|---|---|
+| The sharp identity-document image; policy/loan PDF text before masking; the generated draft PDF; the resume key; the plaintext of a paused proposal | Blurred copies of ID documents; the redacted document image (name, date of birth, address and PIN are readable on it, because the form is filled from them); masked policy/loan text; form state as JSON; screenshots of the form with sensitive elements removed | The session's conversation transcript, identity numbers already masked in the browser before it's sent (see below) | Aadhaar, PAN and mobile numbers typed or spoken by the customer; the e-signature; the payment |
 
 How the identity shield works: the browser blurs the card with its own box filter (identical in every browser) and sends only blurred copies. One model call locates the regions to redact (photo, signature, QR, ID-number box) from layout alone; a box is kept only where the detections agree, and a missing one fails the request, so nothing is read. The browser pixelates those boxes on the sharp image and only that image is read. A leak probe reads the redacted image once more; if several characters of a number are still legible the scan is not used — measured on the 23-check identity-shield suite (bundled samples, edge cases, and 14 generated bilingual/rotated/low- and high-resolution/phone/PDF card layouts), 0 leaks.
 
-Spoken text does not appear in the agent's logs: Pipecat frame payloads are trimmed at every log level, and loguru's variable dump on exceptions is off (`DEBUG_LOG_TRANSCRIPTS=1` opts in locally).
+**The one departure from "nothing personal is stored":** `/admin/leads` can show a session's own conversation, so an outbound caller can see what was actually asked before they ring back (`transcript-store.ts`). Every line is masked for identity numbers in the browser (the same patterns as the OCR path, `mask-text.ts`) before it is sent, and masked again on the server in case a future call site forgets to; reading it needs `ADMIN_KEY`, same as the rest of `/admin`. It is not end-to-end private the way the vault and the funnel are — see [Known limits](#known-limits). Spoken text otherwise does not appear in the agent's own process logs: Pipecat frame payloads are trimmed at every log level, and loguru's variable dump on exceptions is off (`DEBUG_LOG_TRANSCRIPTS=1` opts in locally).
 
 ## Tech stack
 
@@ -225,8 +226,8 @@ omni_browse/            Next.js app (client + API routes + server.mjs)
   src/app/               InsuranceApp.tsx (the application and Guardian UI, both industries),
                          admin/ and admin/leads/ pages, api/* routes, presenter page
   src/lib/               provider/ (Vertex adapter), guardian-checks, guardian-review, kyc-blur,
-                         leak-probe, mask-text, vault-store, leads-store, telemetry-store,
-                         rate-limit, … (+ unit tests)
+                         leak-probe, mask-text, vault-store, leads-store, lead-insights, telemetry-store,
+                         transcript-store, rate-limit, … (+ unit tests)
   e2e/                   acceptance, *-lending, language, language-switch, capacity, shield,
                          segments, leads, admin, a11y, mobile, guardian-rehearsal, rehearsal specs
   public/samples/        the fictional sample documents (Aadhaar, PAN, salary slip, policy/loan PDFs)
@@ -298,7 +299,7 @@ All values live in `omni_browse/.env.local` (git-ignored); both the web app and 
 | `VERTEX_THINKING_BUDGET=0` | Off for every request-response call |
 | `AGENT_EVENT_LOOP=auto` | asyncio on macOS, uvloop elsewhere |
 | `ADMIN_KEY` | Unset disables both admin pages (404). Set it and pass the same value as `?key=`/`X-Admin-Key` to reach `/admin` and `/admin/leads` |
-| `VAULT_DIR`, `TELEMETRY_DIR`, `LEADS_DIR` | Where the pause/resume vault, anonymous telemetry, and lead-capture stores persist to disk (each defaults to `./data/<name>`, or `/app/voice-agent-py/data/<name>` when that directory already exists, e.g. in the Docker image) |
+| `VAULT_DIR`, `TELEMETRY_DIR`, `LEADS_DIR`, `TRANSCRIPT_DIR` | Where the pause/resume vault, anonymous telemetry, lead-capture, and conversation-transcript stores persist to disk (each defaults to `./data/<name>`, or `/app/voice-agent-py/data/<name>` when that directory already exists, e.g. in the Docker image) |
 | `NEXT_PUBLIC_ALLOW_OWN_FILES=true` | Lets a customer upload their own document instead of only the bundled samples. Build-time only (Docker `--build-arg`, not just `.env.local`) |
 | `TRUST_PROXY` | `true` behind Caddy/nginx/a tunnel |
 
@@ -339,6 +340,7 @@ cd omni_browse && BASE_URL=http://localhost:3004 npx playwright test e2e/accepta
 - The Vertex locator for ID-card boxes is `gemini-3.5-flash-lite`. The 3.8 and 3.6 flash models were tried and did worse on this task (one call in three timed out at 60 s on 3.8; 3.6 mixed coordinate scales).
 - A periodic WebRTC no-audio disconnect (third-party transport behavior, not this repo's code) usually self-heals via an automatic reconnect, but the backend does not queue or cancel `speak()` instructions sent close together, so one landing on top of that reconnect's replay can merge into one long reply. Open, not fixed — found 26 Nov 2026. The original symptom (a hard 40s-cap truncation) no longer applies after that cap was removed the same week; the underlying instruction-collision risk is unchanged.
 - The identity shield is tuned on fictional cards only. It has not been tested on real documents.
+- The conversation transcript on `/admin/leads` is a real privacy-posture trade: unlike the vault, the funnel and the leads store, it's a server-side record of what was actually said (masked for identity numbers, but not anonymous). A production deployment would want a defined retention window and a real audit trail on who reads it — this demo has neither.
 - No comparison against a single plain-prompted model was run. The verifier, the Confirm gate and the deterministic Guardian checks are shown working; what they add over one prompt is not yet measured as a number.
 - Nothing here is a regulated insurance or lending product, or advice.
 

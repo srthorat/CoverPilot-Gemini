@@ -24,6 +24,20 @@ interface LeadInsight {
   timeline: TimelineEvent[];
 }
 
+interface TranscriptLine {
+  ts: number;
+  sender: 'user' | 'agent';
+  role?: 'cobrowse' | 'guardian';
+  text: string;
+}
+
+function speakerLabel(l: TranscriptLine): string {
+  if (l.sender === 'user') return 'Customer';
+  return l.role === 'guardian' ? 'Integrity Guardian' : 'OmniCB Agent';
+}
+
+type CallStatus = 'pending' | 'contacted' | 'callback';
+
 interface Lead {
   sessionId: string;
   draftId?: string;
@@ -37,6 +51,9 @@ interface Lead {
   capturedAt: number;
   resumedAt?: number;
   convertedAt?: number;
+  callStatus: CallStatus;
+  assignedTo: string;
+  notes: string;
   insight: LeadInsight;
 }
 
@@ -61,8 +78,69 @@ const LIKELIHOOD_STYLE: Record<LeadInsight['likelihood'], string> = {
 
 const LIKELIHOOD_LABEL: Record<LeadInsight['likelihood'], string> = { low: 'Low', medium: 'Medium', high: 'High' };
 
+const CALL_STATUS_LABEL: Record<CallStatus, string> = { pending: 'Pending', contacted: 'Contacted', callback: 'Call back' };
+
+const PRODUCT_LABEL: Record<Lead['industry'], string> = { insurance: 'Term-life insurance', lending: 'Personal loan' };
+
+const LANGUAGE_LABEL: Record<string, string> = { en: 'English', hi: 'Hindi', mr: 'Marathi' };
+
+/** The call status an outbound team actually sees: a lead that paid reads as "Converted" from `status`
+ * (the one source of truth for a real conversion) rather than from the admin-settable callStatus field, so
+ * the two can never silently disagree. */
+function effectiveCallStatus(l: Lead): string {
+  return l.status === 'converted' ? 'Converted' : CALL_STATUS_LABEL[l.callStatus];
+}
+
 function lastActivity(l: Lead): number {
   return Math.max(l.capturedAt, l.resumedAt ?? 0, l.convertedAt ?? 0);
+}
+
+function csvCell(value: string): string {
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+function leadsToCsv(leads: Lead[]): string {
+  const headers = [
+    'Lead ID',
+    'Customer name',
+    'Mobile number',
+    'Product',
+    'Application step',
+    'Drop-off reason',
+    'Preferred language',
+    'Created date',
+    'Call status',
+    'Assigned to',
+    'Follow-up notes',
+    'Likelihood to convert',
+  ];
+  const rows = leads.map((l) => [
+    l.draftId || l.sessionId,
+    l.name,
+    l.mobile,
+    PRODUCT_LABEL[l.industry],
+    `Step ${l.step} of 5: ${STEP_NAMES[l.step - 1] ?? ''}`,
+    REASON_LABEL[l.reason] ?? l.reason,
+    LANGUAGE_LABEL[l.lang] ?? l.lang,
+    new Date(l.capturedAt).toISOString().slice(0, 10),
+    effectiveCallStatus(l),
+    l.assignedTo,
+    l.notes,
+    `${LIKELIHOOD_LABEL[l.insight.likelihood]} (${l.insight.score})`,
+  ]);
+  return [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\n');
+}
+
+function downloadLeadsCsv(leads: Lead[]): void {
+  const blob = new Blob([leadsToCsv(leads)], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `coverpilot-leads-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 export default function AdminLeadsPage() {
@@ -72,6 +150,8 @@ export default function AdminLeadsPage() {
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [transcripts, setTranscripts] = useState<Record<string, TranscriptLine[]>>({});
+  const [transcriptLoading, setTranscriptLoading] = useState<Record<string, boolean>>({});
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -112,6 +192,30 @@ export default function AdminLeadsPage() {
       if (timerRef.current) clearInterval(timerRef.current);
     };
   }, [key]);
+
+  // Fetched lazily, one session at a time, only once a row is actually expanded -- the 10s poll already
+  // re-fetches every lead's funnel/score data, and there's no reason to also pull every session's full
+  // conversation on every tick when the admin is looking at none of them.
+  const loadTranscript = (sessionId: string) => {
+    if (transcripts[sessionId] || transcriptLoading[sessionId]) return;
+    setTranscriptLoading((prev) => ({ ...prev, [sessionId]: true }));
+    fetch(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}&key=${encodeURIComponent(key)}`, { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((body: { lines?: TranscriptLine[] }) => setTranscripts((prev) => ({ ...prev, [sessionId]: body.lines ?? [] })))
+      .catch(() => setTranscripts((prev) => ({ ...prev, [sessionId]: [] })))
+      .finally(() => setTranscriptLoading((prev) => ({ ...prev, [sessionId]: false })));
+  };
+
+  const updateWorkflow = (sessionId: string, patch: Partial<Pick<Lead, 'callStatus' | 'assignedTo' | 'notes'>>) => {
+    setLeads((prev) => prev?.map((l) => (l.sessionId === sessionId ? { ...l, ...patch } : l)) ?? prev);
+    fetch(`/api/leads?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, ...patch }),
+    }).catch(() => {
+      // best-effort; the next 10s poll reconciles from the server if this write was lost
+    });
+  };
 
   const unlock = () => {
     const trimmed = keyInput.trim();
@@ -183,6 +287,34 @@ export default function AdminLeadsPage() {
       {!leads ? (
         <p className="text-sm text-slate-500">Loading…</p>
       ) : (
+        <>
+          <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[
+              ['Captured leads', leads.length],
+              ['Pending calls', leads.filter((l) => l.status !== 'converted' && l.callStatus === 'pending').length],
+              ['Contacted', leads.filter((l) => l.status !== 'converted' && l.callStatus !== 'pending').length],
+              ['Converted', leads.filter((l) => l.status === 'converted').length],
+            ].map(([label, value]) => (
+              <div key={label as string} className="p-3 rounded-xl bg-white border border-slate-200 shadow-sm">
+                <div className="text-[11px] text-slate-500">{label}</div>
+                <div className="text-base font-bold tabular-nums text-[#0f172a]">{value}</div>
+              </div>
+            ))}
+          </section>
+
+          <section className="flex items-center justify-between">
+            <p className="text-[11px] text-slate-500">A lightweight outbound-calling workflow — not a CRM: call status, who's handling it, and a note, per lead.</p>
+            <button
+              type="button"
+              data-testid="export-csv-button"
+              onClick={() => downloadLeadsCsv(leads)}
+              disabled={leads.length === 0}
+              className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-[#0f172a] hover:bg-slate-50 disabled:opacity-50 transition-colors shrink-0"
+            >
+              Export CSV
+            </button>
+          </section>
+
         <section className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs" data-testid="leads-table">
@@ -196,6 +328,8 @@ export default function AdminLeadsPage() {
                   <th className="pr-3 pb-1">Language</th>
                   <th className="pr-3 pb-1">Status</th>
                   <th className="pr-3 pb-1">Likelihood to convert</th>
+                  <th className="pr-3 pb-1">Call status</th>
+                  <th className="pr-3 pb-1">Assigned to</th>
                   <th className="pb-1">Last activity</th>
                 </tr>
               </thead>
@@ -207,7 +341,11 @@ export default function AdminLeadsPage() {
                       <tr
                         data-testid="lead-row"
                         data-draft-id={l.draftId || ''}
-                        onClick={() => setExpanded(isOpen ? null : l.sessionId)}
+                        onClick={() => {
+                          const next = isOpen ? null : l.sessionId;
+                          setExpanded(next);
+                          if (next) loadTranscript(next);
+                        }}
                         className="cursor-pointer hover:bg-slate-50"
                       >
                         <td className="pr-3 py-1 text-[#0f172a]">{l.name || '—'}</td>
@@ -227,12 +365,39 @@ export default function AdminLeadsPage() {
                             {LIKELIHOOD_LABEL[l.insight.likelihood]} · {l.insight.score}
                           </span>
                         </td>
+                        <td className="pr-3 py-1" onClick={(e) => e.stopPropagation()}>
+                          {l.status === 'converted' ? (
+                            <span className="text-slate-500">Converted</span>
+                          ) : (
+                            <select
+                              data-testid="lead-call-status"
+                              value={l.callStatus}
+                              onChange={(e) => updateWorkflow(l.sessionId, { callStatus: e.target.value as CallStatus })}
+                              className="text-xs rounded-md border border-slate-300 bg-white px-1.5 py-0.5 text-[#0f172a]"
+                            >
+                              {(Object.keys(CALL_STATUS_LABEL) as CallStatus[]).map((cs) => (
+                                <option key={cs} value={cs}>
+                                  {CALL_STATUS_LABEL[cs]}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </td>
+                        <td className="pr-3 py-1" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            data-testid="lead-assigned-to"
+                            value={l.assignedTo}
+                            onChange={(e) => updateWorkflow(l.sessionId, { assignedTo: e.target.value })}
+                            placeholder="Unassigned"
+                            className="w-28 text-xs rounded-md border border-slate-300 bg-white px-1.5 py-0.5 text-[#0f172a] placeholder:text-slate-400"
+                          />
+                        </td>
                         <td className="py-1 text-slate-500">{new Date(lastActivity(l)).toLocaleString()}</td>
                       </tr>
                       {isOpen && (
                         <tr data-testid="lead-detail">
-                          <td colSpan={9} className="bg-slate-50 px-3 py-3">
-                            <div className="grid sm:grid-cols-2 gap-4">
+                          <td colSpan={11} className="bg-slate-50 px-3 py-3">
+                            <div className="grid sm:grid-cols-3 gap-4">
                               <div>
                                 <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">Why this score</h3>
                                 <ul className="text-xs text-slate-700 space-y-0.5 list-disc pl-4">
@@ -260,6 +425,38 @@ export default function AdminLeadsPage() {
                                   </ul>
                                 )}
                               </div>
+                              <div onClick={(e) => e.stopPropagation()}>
+                                <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">Follow-up notes</h3>
+                                <textarea
+                                  data-testid="lead-notes"
+                                  defaultValue={l.notes}
+                                  onBlur={(e) => updateWorkflow(l.sessionId, { notes: e.target.value })}
+                                  placeholder="What happened on the call, next steps…"
+                                  rows={4}
+                                  className="w-full text-xs rounded-md border border-slate-300 bg-white px-2 py-1 text-[#0f172a] placeholder:text-slate-400 resize-none"
+                                />
+                              </div>
+                            </div>
+                            <div className="mt-4">
+                              <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">
+                                Conversation (identity numbers masked)
+                              </h3>
+                              {transcriptLoading[l.sessionId] ? (
+                                <p className="text-xs text-slate-500">Loading…</p>
+                              ) : !transcripts[l.sessionId] || transcripts[l.sessionId].length === 0 ? (
+                                <p className="text-xs text-slate-500">No transcript recorded for this session.</p>
+                              ) : (
+                                <ul data-testid="lead-transcript" className="text-xs text-slate-700 space-y-1 max-h-56 overflow-y-auto">
+                                  {transcripts[l.sessionId].map((t, i) => (
+                                    <li key={i} className="flex gap-2">
+                                      <span className="text-slate-400 tabular-nums shrink-0 w-16">{new Date(t.ts).toLocaleTimeString()}</span>
+                                      <span>
+                                        <strong className="text-[#0f172a]">{speakerLabel(t)}:</strong> {t.text}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -272,6 +469,7 @@ export default function AdminLeadsPage() {
             {leads.length === 0 && <p className="text-xs text-slate-500 mt-2">No leads yet.</p>}
           </div>
         </section>
+        </>
       )}
     </main>
   );

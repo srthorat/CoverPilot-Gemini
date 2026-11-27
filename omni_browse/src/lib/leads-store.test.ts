@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getLeads, markLeadStatus, recordLead, resetLeadsForTests } from './leads-store.ts';
+import { getLeads, markLeadStatus, recordLead, resetLeadsForTests, updateLeadWorkflow } from './leads-store.ts';
 
 beforeEach(() => {
   resetLeadsForTests();
@@ -41,6 +41,50 @@ test('upserts by sessionId: a second capture for the same session overwrites, no
   assert.equal(leads[0].step, 4);
   assert.equal(leads[0].lang, 'hi');
   assert.equal(leads[0].status, 'paused');
+});
+
+test('a new lead defaults to pending call status, unassigned, no notes', () => {
+  recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en' });
+  const l = getLeads()[0];
+  assert.equal(l.callStatus, 'pending');
+  assert.equal(l.assignedTo, '');
+  assert.equal(l.notes, '');
+});
+
+test('updateLeadWorkflow sets call status, assignee and notes, leaving fields not sent untouched', () => {
+  recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en' });
+  assert.equal(updateLeadWorkflow({ sessionId: 's1', callStatus: 'contacted', assignedTo: 'Riya' }), true);
+  let l = getLeads()[0];
+  assert.equal(l.callStatus, 'contacted');
+  assert.equal(l.assignedTo, 'Riya');
+  assert.equal(l.notes, '');
+
+  assert.equal(updateLeadWorkflow({ sessionId: 's1', notes: 'Will call back tomorrow' }), true);
+  l = getLeads()[0];
+  assert.equal(l.callStatus, 'contacted'); // untouched by the second call
+  assert.equal(l.assignedTo, 'Riya'); // untouched
+  assert.equal(l.notes, 'Will call back tomorrow');
+});
+
+test('updateLeadWorkflow rejects an unrecognized call status and ignores non-string assignee/notes', () => {
+  recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en' });
+  updateLeadWorkflow({ sessionId: 's1', callStatus: 'not-a-real-status', assignedTo: 42 });
+  const l = getLeads()[0];
+  assert.equal(l.callStatus, 'pending');
+  assert.equal(l.assignedTo, '');
+});
+
+test('updateLeadWorkflow is a no-op for a sessionId with no matching lead', () => {
+  assert.equal(updateLeadWorkflow({ sessionId: 'does-not-exist', callStatus: 'contacted' }), false);
+});
+
+test('updateLeadWorkflow propagates to every row sharing the same draftId', () => {
+  recordLead({ sessionId: 's1', draftId: 'NXP-7KQ2M9XD', name: 'Priya Sharma', mobile: '9876543210', step: 1, industry: 'insurance', lang: 'en' });
+  recordLead({ sessionId: 's2', draftId: 'NXP-7KQ2M9XD', name: 'Priya Sharma', mobile: '9876543210', step: 3, industry: 'insurance', lang: 'en' });
+  updateLeadWorkflow({ sessionId: 's1', callStatus: 'callback', assignedTo: 'Amit' });
+  const rows = getLeads().filter((r) => r.draftId === 'NXP-7KQ2M9XD');
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((r) => r.callStatus === 'callback' && r.assignedTo === 'Amit'));
 });
 
 test('markLeadStatus finds the row by draftId and transitions it', () => {

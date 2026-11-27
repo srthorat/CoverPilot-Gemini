@@ -130,4 +130,5 @@ export const LIMITS = {
   iceServers: { name: 'ice-servers', perMinute: 5 }, // a session needs one call; each one mints a credential
   telemetry: { name: 'telemetry', perMinute: 120, maxBodyBytes: 4_000 }, // one small event per funnel step/action
   leads: { name: 'leads', perMinute: 60, maxBodyBytes: 2_000 }, // one capture/status call per pause, resume or payment
+  transcript: { name: 'transcript', perMinute: 180, maxBodyBytes: 4_000 }, // one line per turn, both agents can speak quickly
 } as const;

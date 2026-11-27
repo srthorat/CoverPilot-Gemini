@@ -8,6 +8,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+export type CallStatus = 'pending' | 'contacted' | 'callback';
+
 export interface LeadRecord {
   sessionId: string;
   draftId?: string;
@@ -24,6 +26,12 @@ export interface LeadRecord {
   capturedAt: number;
   resumedAt?: number;
   convertedAt?: number;
+  // Outbound-calling workflow, set by the admin leads page (updateLeadWorkflow), never by the customer-facing
+  // app. 'converted' isn't a callStatus value: a lead that actually paid shows as "Converted" by reading
+  // `status` instead, so the two can't silently disagree.
+  callStatus: CallStatus;
+  assignedTo: string;
+  notes: string;
 }
 
 const MAX_LEADS = 2000; // POST has no auth (only rate limiting), so a flood of fake leads could in principle
@@ -32,6 +40,7 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const DRAFT_ID = /^NXP-[A-HJKMNP-Z2-9]{8}$/;
 const MOBILE = /^[6-9]\d{9}$/;
+const CALL_STATUSES: CallStatus[] = ['pending', 'contacted', 'callback'];
 
 let leads = new Map<string, LeadRecord>();
 let loaded = false;
@@ -65,7 +74,16 @@ function loadFromDisk(): void {
     for (const line of text.split('\n').filter(Boolean)) {
       try {
         const r = JSON.parse(line) as LeadRecord;
-        if (r && typeof r.sessionId === 'string') leads.set(r.sessionId, r);
+        if (r && typeof r.sessionId === 'string') {
+          // Rows written before the outbound-calling workflow fields existed are missing them — default
+          // rather than leave undefined, so old leads don't crash the admin page's workflow controls.
+          leads.set(r.sessionId, {
+            ...r,
+            callStatus: CALL_STATUSES.includes(r.callStatus) ? r.callStatus : 'pending',
+            assignedTo: typeof r.assignedTo === 'string' ? r.assignedTo : '',
+            notes: typeof r.notes === 'string' ? r.notes : '',
+          });
+        }
       } catch {
         // skip a corrupt line
       }
@@ -143,6 +161,9 @@ export function recordLead(input: {
     capturedAt: Date.now(),
     resumedAt: existing?.resumedAt,
     convertedAt: existing?.convertedAt,
+    callStatus: existing?.callStatus ?? 'pending',
+    assignedTo: existing?.assignedTo ?? '',
+    notes: existing?.notes ?? '',
   };
   leads.set(sessionId, record);
   if (leads.size > MAX_LEADS) evictOldest();
@@ -169,6 +190,36 @@ export function markLeadStatus(input: { draftId?: unknown; status?: unknown }): 
       status: input.status,
       resumedAt: input.status === 'resumed' ? now : existing.resumedAt,
       convertedAt: input.status === 'converted' ? now : existing.convertedAt,
+    };
+    leads.set(record.sessionId, record);
+    appendToDisk(record);
+  }
+  return true;
+}
+
+/** Admin-only outbound-calling workflow update, found by sessionId (the id an admin page row carries) — not
+ * called by the customer-facing app, so the API route gates it behind ADMIN_KEY unlike recordLead/
+ * markLeadStatus. Propagates to every row sharing the target's draftId, same reasoning as markLeadStatus:
+ * a resume-in-another-browser split shouldn't leave a second row's call status stuck out of sync. A no-op
+ * (false) if sessionId doesn't match any row; fields left out of input are left unchanged. */
+export function updateLeadWorkflow(input: { sessionId?: unknown; callStatus?: unknown; assignedTo?: unknown; notes?: unknown }): boolean {
+  loadFromDisk();
+  const sessionId = typeof input.sessionId === 'string' ? input.sessionId : '';
+  if (!SESSION_ID.test(sessionId)) return false;
+  const target = leads.get(sessionId);
+  if (!target) return false;
+
+  const callStatus = CALL_STATUSES.includes(input.callStatus as CallStatus) ? (input.callStatus as CallStatus) : undefined;
+  const assignedTo = typeof input.assignedTo === 'string' ? input.assignedTo.trim().slice(0, 60) : undefined;
+  const notes = typeof input.notes === 'string' ? input.notes.slice(0, 500) : undefined;
+
+  const rows = target.draftId ? [...leads.values()].filter((r) => r.draftId === target.draftId) : [target];
+  for (const existing of rows) {
+    const record: LeadRecord = {
+      ...existing,
+      callStatus: callStatus ?? existing.callStatus,
+      assignedTo: assignedTo ?? existing.assignedTo,
+      notes: notes ?? existing.notes,
     };
     leads.set(record.sessionId, record);
     appendToDisk(record);

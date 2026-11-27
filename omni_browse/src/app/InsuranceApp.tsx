@@ -3,6 +3,7 @@
 import { blurCopy } from '@/lib/kyc-blur';
 import { track } from '@/lib/telemetry-client';
 import { markLeadStatus, reportLead } from '@/lib/leads-client';
+import { sendTranscriptLine } from '@/lib/transcript-client';
 import { ALLOW_OWN_FILES, MODEL_PROVIDER_PUBLIC } from '@/lib/flags';
 import { PROVIDER_ERROR_LINE, modelLabel, roleLabel, runtimeStrip, wording } from '@/lib/model-labels';
 import { decryptDraft, encryptDraft, generateResumeKey, normalizeResumeKey, storedAuth, storeAuth, VaultKeyError } from '@/lib/vault';
@@ -1133,6 +1134,50 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
     });
     return () => cancelAnimationFrame(frame);
   }, [chatMessages]);
+
+  // Admin-visible "what exactly happened" transcript (see transcript-client.ts): built off the already-
+  // existing chatMessages array, so it never touches the many places that append to it. A reply streams in
+  // by rewriting an array slot with more text each token; a slot is not safe to treat as "earlier, so
+  // already final" just because a later one now exists -- a barge-in can add a new message while an
+  // earlier one is still mid-stream. So every slot, by its index, is debounced independently: each time
+  // its text changes, the pending send for that index is rescheduled, and it is only actually sent once
+  // its text has held still for a beat (whole reply, not a fragment) -- and only once per distinct text,
+  // so a slot that happens to re-render with the same text already sent is a no-op, not a duplicate line.
+  // A spoken:false line narrates an automated step (connection status, redaction) rather than something
+  // actually said, so it's excluded. Length resetting to 0 means a fresh session (new tab, or a full
+  // reconnect that rebuilds the transcript from scratch), so every index's bookkeeping resets too.
+  const transcriptSeenTextRef = useRef<Map<number, string>>(new Map());
+  const transcriptSentTextRef = useRef<Map<number, string>>(new Map());
+  const transcriptTimersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
+  useEffect(() => {
+    if (chatMessages.length === 0) {
+      transcriptSeenTextRef.current.clear();
+      transcriptSentTextRef.current.clear();
+      for (const t of transcriptTimersRef.current.values()) clearTimeout(t);
+      transcriptTimersRef.current.clear();
+      return;
+    }
+    chatMessages.forEach((m, i) => {
+      if (transcriptSeenTextRef.current.get(i) === m.text) return; // unchanged since last scheduled
+      transcriptSeenTextRef.current.set(i, m.text);
+      const existing = transcriptTimersRef.current.get(i);
+      if (existing) clearTimeout(existing);
+      const timer = setTimeout(() => {
+        transcriptTimersRef.current.delete(i);
+        if (m.spoken === false || transcriptSentTextRef.current.get(i) === m.text) return;
+        transcriptSentTextRef.current.set(i, m.text);
+        sendTranscriptLine({ sender: m.sender, role: m.role, text: m.text });
+      }, 1200);
+      transcriptTimersRef.current.set(i, timer);
+    });
+  }, [chatMessages]);
+  // Only on unmount: the per-change effect above manages each index's timer across renders itself, so it
+  // must not clear every timer on every run -- that would cancel sends for slots that didn't just change.
+  useEffect(() => {
+    return () => {
+      for (const t of transcriptTimersRef.current.values()) clearTimeout(t);
+    };
+  }, []);
 
   // Main Guidance Trigger: Spotlights field, speaks voice guidance directly without any popups
   const triggerFieldGuidance = (fieldKey: string, langOverride?: 'en' | 'hi' | 'mr', opts?: { speak?: boolean }) => {
