@@ -165,6 +165,71 @@ export function getSummary(recentLimit = 200): TelemetrySummary {
   };
 }
 
+export interface SessionSignals {
+  sessionId: string;
+  firstTs: number;
+  lastTs: number;
+  durationMs: number;
+  furthestStep: number;
+  guardianOpens: number;
+  voiceSessions: number;
+  languageSwitches: number;
+  ocr: { attempts: number; ok: number };
+  esign: { otpSent: boolean; signed: boolean };
+  payment: { submitted: boolean; succeeded: boolean };
+  /** Every event this session fired, oldest first — the raw "what exactly happened" record for one row
+   * on the admin leads page. */
+  timeline: TelemetryEvent[];
+}
+
+/** All anonymous engagement signals for one session, joined by sessionId — the same id a lead row
+ * carries, so the admin leads page can show what a lead actually did without this store ever holding
+ * their name. Returns null if telemetry has no events for that session (e.g. it predates telemetry, or
+ * the session never fired one). */
+export function getSessionSignals(sessionId: string): SessionSignals | null {
+  loadFromDisk();
+  const evs = events.filter((e) => e.sessionId === sessionId).sort((a, b) => a.ts - b.ts);
+  if (evs.length === 0) return null;
+  let furthestStep = 0;
+  let guardianOpens = 0;
+  let voiceSessions = 0;
+  let languageSwitches = 0;
+  let ocrAttempts = 0;
+  let ocrOk = 0;
+  let otpSent = false;
+  let signed = false;
+  let paymentSubmitted = false;
+  let paymentSucceeded = false;
+  for (const e of evs) {
+    if (e.step && e.step > furthestStep) furthestStep = e.step;
+    if (e.event === 'guardian_opened') guardianOpens++;
+    if (e.event === 'voice_session_started') voiceSessions++;
+    if (e.event === 'language_switched') languageSwitches++;
+    if (e.event === 'ocr_scan') {
+      ocrAttempts++;
+      if (e.meta?.ok) ocrOk++;
+    }
+    if (e.event === 'esign_otp_sent') otpSent = true;
+    if (e.event === 'esign_signed') signed = true;
+    if (e.event === 'payment_submitted') paymentSubmitted = true;
+    if (e.event === 'payment_succeeded') paymentSucceeded = true;
+  }
+  return {
+    sessionId,
+    firstTs: evs[0].ts,
+    lastTs: evs[evs.length - 1].ts,
+    durationMs: evs[evs.length - 1].ts - evs[0].ts,
+    furthestStep,
+    guardianOpens,
+    voiceSessions,
+    languageSwitches,
+    ocr: { attempts: ocrAttempts, ok: ocrOk },
+    esign: { otpSent, signed },
+    payment: { submitted: paymentSubmitted, succeeded: paymentSucceeded },
+    timeline: evs,
+  };
+}
+
 /** Test-only: clears the in-memory buffer so each test starts clean (disk is untouched). */
 export function resetTelemetryForTests(): void {
   events = [];

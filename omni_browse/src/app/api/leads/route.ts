@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { guard, LIMITS, readJsonLimited } from '@/lib/rate-limit';
 import { getLeads, markLeadStatus, recordLead } from '@/lib/leads-store';
+import { scoreLead } from '@/lib/lead-insights';
 
 /**
  * Lead capture: a session that enters a name or mobile number and has not completed payment becomes a lead
@@ -10,8 +11,10 @@ import { getLeads, markLeadStatus, recordLead } from '@/lib/leads-store';
  *
  *   POST  { sessionId, draftId?, name, mobile, step, industry, lang }  -> recordLead (create/update by sessionId)
  *   POST  { draftId, status: 'resumed' | 'converted' }                -> markLeadStatus (found by draftId)
- *   GET   the admin list; refuses with 404 unless ADMIN_KEY is set in the environment, and with 401
- *         unless the caller supplies it via ?key= or X-Admin-Key, same as /api/telemetry.
+ *   GET   the admin list, each row enriched with an `insight` (score, likelihood to convert, what the
+ *         session actually did — see lead-insights.ts); refuses with 404 unless ADMIN_KEY is set in the
+ *         environment, and with 401 unless the caller supplies it via ?key= or X-Admin-Key, same as
+ *         /api/telemetry.
  */
 
 export async function POST(req: NextRequest) {
@@ -31,5 +34,6 @@ export async function GET(req: NextRequest) {
   if (limited) return limited;
   const supplied = req.nextUrl.searchParams.get('key') || req.headers.get('x-admin-key') || '';
   if (supplied !== adminKey) return Response.json({ error: 'Unauthorized' }, { status: 401 });
-  return Response.json({ leads: getLeads() }, { headers: { 'Cache-Control': 'no-store' } });
+  const leads = getLeads().map((lead) => ({ ...lead, insight: scoreLead(lead) }));
+  return Response.json({ leads }, { headers: { 'Cache-Control': 'no-store' } });
 }

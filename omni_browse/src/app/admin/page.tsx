@@ -24,12 +24,23 @@ interface TelemetrySummary {
   recent: { ts: number; sessionId: string; event: string; step?: number; lang?: string; meta?: Record<string, unknown> }[];
 }
 
+interface LeadsOverview {
+  total: number;
+  paused: number;
+  resumed: number;
+  converted: number;
+  pauseButton: number;
+  tabClosed: number;
+  highLikelihood: number;
+}
+
 const STEP_NAMES = ['Applicant profile', 'Cover and riders', 'Nomination', 'Medical disclosures', 'Binding and receipt'];
 
 export default function AdminPage() {
   const [key, setKey] = useState('');
   const [keyInput, setKeyInput] = useState('');
   const [data, setData] = useState<TelemetrySummary | null>(null);
+  const [leadsOverview, setLeadsOverview] = useState<LeadsOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -63,6 +74,25 @@ export default function AdminPage() {
         setUpdatedAt(Date.now());
       } catch (e: any) {
         if (!cancelled) setError(e?.message || String(e));
+      }
+      // Best-effort: the leads overview is a nice-to-have on this page (its own page has the detail), so a
+      // failure here never blocks or overwrites the funnel error above.
+      try {
+        const res = await fetch(`/api/leads?key=${encodeURIComponent(key)}`, { cache: 'no-store' });
+        if (!res.ok || cancelled) return;
+        const body = (await res.json()) as { leads: Array<{ status: string; reason: string; insight?: { likelihood: string } }> };
+        const leads = body.leads;
+        setLeadsOverview({
+          total: leads.length,
+          paused: leads.filter((l) => l.status === 'paused').length,
+          resumed: leads.filter((l) => l.status === 'resumed').length,
+          converted: leads.filter((l) => l.status === 'converted').length,
+          pauseButton: leads.filter((l) => l.reason === 'pause_button').length,
+          tabClosed: leads.filter((l) => l.reason === 'tab_closed').length,
+          highLikelihood: leads.filter((l) => l.insight?.likelihood === 'high').length,
+        });
+      } catch {
+        // leads overview is best-effort on this page
       }
     };
     load();
@@ -166,6 +196,30 @@ export default function AdminPage() {
               </div>
             ))}
           </section>
+
+          {leadsOverview && leadsOverview.total > 0 && (
+            <section className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#111827]">Leads: who to follow up on and why they left</h2>
+                <a href="/admin/leads" className="text-xs font-semibold text-[#DA291C] hover:text-[#B91C1C] underline">
+                  Full list →
+                </a>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[
+                  ['Leads captured', leadsOverview.total],
+                  ['Converted', leadsOverview.converted],
+                  ['High likelihood to convert', leadsOverview.highLikelihood],
+                  ['Clicked Pause vs. left tab', `${leadsOverview.pauseButton} / ${leadsOverview.tabClosed}`],
+                ].map(([label, value]) => (
+                  <div key={label as string} className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[11px] text-slate-500">{label}</div>
+                    <div className="text-base font-bold tabular-nums text-[#0f172a]">{value}</div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           <section className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-2">
             <h2 className="text-sm font-bold text-[#111827]">Funnel: sessions reaching each step</h2>

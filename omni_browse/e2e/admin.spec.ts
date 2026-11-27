@@ -96,4 +96,47 @@ test.describe('admin pages', () => {
     await unlock(page, ADMIN_KEY!);
     await expect(page.getByText('Left without pausing').first()).toBeVisible({ timeout: 15_000 });
   });
+
+  test('ADMIN-04: a lead row carries a likelihood-to-convert score and expands to show what the session actually did', async ({
+    page,
+    context,
+  }) => {
+    await startNewPolicy(page);
+    await fillStep1(page);
+    await page.waitForTimeout(1500);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    const draftId = ((await page.getByTestId('vault-id').innerText()) || '').trim();
+    await expect(page.getByTestId('vault-id')).not.toBeEmpty();
+
+    const lead = await (async () => {
+      let found: Record<string, any> | undefined;
+      await expect
+        .poll(
+          async () => {
+            found = await leadsFor(page, (l) => l.draftId === draftId);
+            return Boolean(found);
+          },
+          { timeout: 15_000 },
+        )
+        .toBe(true);
+      return found!;
+    })();
+    expect(lead.insight).toBeTruthy();
+    expect(['low', 'medium', 'high']).toContain(lead.insight.likelihood);
+    expect(typeof lead.insight.score).toBe('number');
+    expect(lead.insight.reasons.length).toBeGreaterThan(0);
+
+    const admin = await context.newPage();
+    await admin.goto('/admin/leads');
+    await unlock(admin, ADMIN_KEY!);
+    const row = admin.locator(`[data-testid="lead-row"][data-draft-id="${draftId}"]`);
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    await expect(row.getByTestId('lead-likelihood')).toHaveText(/Low|Medium|High/);
+
+    await row.click();
+    const detail = admin.locator('[data-testid="lead-detail"]');
+    await expect(detail).toBeVisible();
+    await expect(detail.getByText('Why this score')).toBeVisible();
+    await expect(detail.getByText('What exactly happened')).toBeVisible();
+  });
 });

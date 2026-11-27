@@ -7,7 +7,22 @@
 // app's own brand (light background, ink text, brand red, the Velox CoverPilot mark) rather than a
 // separate admin-only theme, same as /admin.
 
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+
+interface TimelineEvent {
+  ts: number;
+  event: string;
+  step?: number;
+  lang?: string;
+  meta?: Record<string, unknown>;
+}
+
+interface LeadInsight {
+  score: number;
+  likelihood: 'low' | 'medium' | 'high';
+  reasons: string[];
+  timeline: TimelineEvent[];
+}
 
 interface Lead {
   sessionId: string;
@@ -22,6 +37,7 @@ interface Lead {
   capturedAt: number;
   resumedAt?: number;
   convertedAt?: number;
+  insight: LeadInsight;
 }
 
 const STEP_NAMES = ['Applicant profile', 'Cover and riders', 'Nomination', 'Medical disclosures', 'Binding and receipt'];
@@ -37,6 +53,14 @@ const STATUS_STYLE: Record<Lead['status'], string> = {
   converted: 'bg-emerald-50 text-emerald-700 border-emerald-200',
 };
 
+const LIKELIHOOD_STYLE: Record<LeadInsight['likelihood'], string> = {
+  low: 'bg-slate-100 text-slate-600 border-slate-300',
+  medium: 'bg-amber-50 text-amber-700 border-amber-200',
+  high: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+};
+
+const LIKELIHOOD_LABEL: Record<LeadInsight['likelihood'], string> = { low: 'Low', medium: 'Medium', high: 'High' };
+
 function lastActivity(l: Lead): number {
   return Math.max(l.capturedAt, l.resumedAt ?? 0, l.convertedAt ?? 0);
 }
@@ -47,6 +71,7 @@ export default function AdminLeadsPage() {
   const [leads, setLeads] = useState<Lead[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -170,24 +195,78 @@ export default function AdminLeadsPage() {
                   <th className="pr-3 pb-1">Why they left</th>
                   <th className="pr-3 pb-1">Language</th>
                   <th className="pr-3 pb-1">Status</th>
+                  <th className="pr-3 pb-1">Likelihood to convert</th>
                   <th className="pb-1">Last activity</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {leads.map((l) => (
-                  <tr key={l.sessionId} data-testid="lead-row" data-draft-id={l.draftId || ''}>
-                    <td className="pr-3 py-1 text-[#0f172a]">{l.name || '—'}</td>
-                    <td className="pr-3 py-1 font-mono text-[#0f172a]">{l.mobile || '—'}</td>
-                    <td className="pr-3 py-1 capitalize text-[#0f172a]">{l.industry}</td>
-                    <td className="pr-3 py-1 text-[#0f172a]">{STEP_NAMES[l.step - 1] ?? l.step}</td>
-                    <td className="pr-3 py-1 text-slate-600">{REASON_LABEL[l.reason] ?? l.reason}</td>
-                    <td className="pr-3 py-1 text-[#0f172a]">{l.lang}</td>
-                    <td className="pr-3 py-1">
-                      <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${STATUS_STYLE[l.status]}`}>{l.status}</span>
-                    </td>
-                    <td className="py-1 text-slate-500">{new Date(lastActivity(l)).toLocaleString()}</td>
-                  </tr>
-                ))}
+                {leads.map((l) => {
+                  const isOpen = expanded === l.sessionId;
+                  return (
+                    <Fragment key={l.sessionId}>
+                      <tr
+                        data-testid="lead-row"
+                        data-draft-id={l.draftId || ''}
+                        onClick={() => setExpanded(isOpen ? null : l.sessionId)}
+                        className="cursor-pointer hover:bg-slate-50"
+                      >
+                        <td className="pr-3 py-1 text-[#0f172a]">{l.name || '—'}</td>
+                        <td className="pr-3 py-1 font-mono text-[#0f172a]">{l.mobile || '—'}</td>
+                        <td className="pr-3 py-1 capitalize text-[#0f172a]">{l.industry}</td>
+                        <td className="pr-3 py-1 text-[#0f172a]">{STEP_NAMES[l.step - 1] ?? l.step}</td>
+                        <td className="pr-3 py-1 text-slate-600">{REASON_LABEL[l.reason] ?? l.reason}</td>
+                        <td className="pr-3 py-1 text-[#0f172a]">{l.lang}</td>
+                        <td className="pr-3 py-1">
+                          <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${STATUS_STYLE[l.status]}`}>{l.status}</span>
+                        </td>
+                        <td className="pr-3 py-1">
+                          <span
+                            data-testid="lead-likelihood"
+                            className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${LIKELIHOOD_STYLE[l.insight.likelihood]}`}
+                          >
+                            {LIKELIHOOD_LABEL[l.insight.likelihood]} · {l.insight.score}
+                          </span>
+                        </td>
+                        <td className="py-1 text-slate-500">{new Date(lastActivity(l)).toLocaleString()}</td>
+                      </tr>
+                      {isOpen && (
+                        <tr data-testid="lead-detail">
+                          <td colSpan={9} className="bg-slate-50 px-3 py-3">
+                            <div className="grid sm:grid-cols-2 gap-4">
+                              <div>
+                                <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">Why this score</h3>
+                                <ul className="text-xs text-slate-700 space-y-0.5 list-disc pl-4">
+                                  {l.insight.reasons.map((r, i) => (
+                                    <li key={i}>{r}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                              <div>
+                                <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">What exactly happened</h3>
+                                {l.insight.timeline.length === 0 ? (
+                                  <p className="text-xs text-slate-500">No telemetry recorded for this session.</p>
+                                ) : (
+                                  <ul className="text-xs text-slate-700 space-y-0.5 max-h-40 overflow-y-auto">
+                                    {l.insight.timeline.map((e, i) => (
+                                      <li key={i} className="flex gap-2">
+                                        <span className="text-slate-400 tabular-nums shrink-0">{new Date(e.ts).toLocaleTimeString()}</span>
+                                        <span>
+                                          {e.event}
+                                          {e.step ? ` (step ${e.step})` : ''}
+                                          {e.lang ? ` · ${e.lang}` : ''}
+                                        </span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
             {leads.length === 0 && <p className="text-xs text-slate-500 mt-2">No leads yet.</p>}
