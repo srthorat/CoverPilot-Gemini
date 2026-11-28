@@ -142,3 +142,46 @@ test('getExportLog respects its limit', () => {
   for (let i = 0; i < 5; i++) recordExport(i, 'client');
   assert.equal(getExportLog(2).length, 2);
 });
+
+test('a new lead starts with zero call attempts and no scheduled callback', () => {
+  recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en' });
+  const l = getLeads()[0];
+  assert.equal(l.callAttempts, 0);
+  assert.equal(l.lastCallAt, undefined);
+  assert.equal(l.callbackAt, undefined);
+});
+
+test('updateLeadWorkflow counts an attempt (and bumps lastCallAt) only when callStatus actually changes away from pending', () => {
+  recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en' });
+  updateLeadWorkflow({ sessionId: 's1', callStatus: 'unreachable' });
+  let l = getLeads()[0];
+  assert.equal(l.callAttempts, 1);
+  assert.ok(l.lastCallAt);
+
+  // Setting it to the SAME value again is not a new attempt.
+  updateLeadWorkflow({ sessionId: 's1', callStatus: 'unreachable' });
+  assert.equal(getLeads()[0].callAttempts, 1);
+
+  updateLeadWorkflow({ sessionId: 's1', callStatus: 'callback' });
+  assert.equal(getLeads()[0].callAttempts, 2);
+
+  // An update that only touches notes, with no callStatus change, never counts as an attempt.
+  updateLeadWorkflow({ sessionId: 's1', notes: 'left a voicemail' });
+  assert.equal(getLeads()[0].callAttempts, 2);
+});
+
+test('updateLeadWorkflow schedules and clears a callback', () => {
+  recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en' });
+  const at = Date.now() + 86_400_000;
+  updateLeadWorkflow({ sessionId: 's1', callbackAt: at });
+  assert.equal(getLeads()[0].callbackAt, at);
+
+  updateLeadWorkflow({ sessionId: 's1', callbackAt: null });
+  assert.equal(getLeads()[0].callbackAt, undefined);
+});
+
+test('updateLeadWorkflow accepts the two new outcome values', () => {
+  recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en' });
+  assert.equal(updateLeadWorkflow({ sessionId: 's1', callStatus: 'not_interested' }), true);
+  assert.equal(getLeads()[0].callStatus, 'not_interested');
+});

@@ -17,12 +17,29 @@ interface TimelineEvent {
   meta?: Record<string, unknown>;
 }
 
+type LeadCategory = 'high_intent' | 'interested' | 'needs_assistance' | 'abandoned';
+
 interface LeadInsight {
   score: number;
   likelihood: 'low' | 'medium' | 'high';
   reasons: string[];
   timeline: TimelineEvent[];
+  category: LeadCategory;
 }
+
+const CATEGORY_LABEL: Record<LeadCategory, string> = {
+  high_intent: 'High intent',
+  interested: 'Interested',
+  needs_assistance: 'Needs assistance',
+  abandoned: 'Abandoned',
+};
+
+const CATEGORY_STYLE: Record<LeadCategory, string> = {
+  high_intent: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  interested: 'bg-sky-50 text-sky-700 border-sky-200',
+  needs_assistance: 'bg-amber-50 text-amber-700 border-amber-200',
+  abandoned: 'bg-slate-100 text-slate-600 border-slate-300',
+};
 
 interface TranscriptLine {
   ts: number;
@@ -36,7 +53,7 @@ function speakerLabel(l: TranscriptLine): string {
   return l.role === 'guardian' ? 'Integrity Guardian' : 'OmniCB Agent';
 }
 
-type CallStatus = 'pending' | 'contacted' | 'callback';
+type CallStatus = 'pending' | 'contacted' | 'callback' | 'not_interested' | 'unreachable';
 
 interface Lead {
   sessionId: string;
@@ -54,6 +71,9 @@ interface Lead {
   callStatus: CallStatus;
   assignedTo: string;
   notes: string;
+  callAttempts: number;
+  lastCallAt?: number;
+  callbackAt?: number;
   insight: LeadInsight;
 }
 
@@ -78,7 +98,38 @@ const LIKELIHOOD_STYLE: Record<LeadInsight['likelihood'], string> = {
 
 const LIKELIHOOD_LABEL: Record<LeadInsight['likelihood'], string> = { low: 'Low', medium: 'Medium', high: 'High' };
 
-const CALL_STATUS_LABEL: Record<CallStatus, string> = { pending: 'Pending', contacted: 'Contacted', callback: 'Call back' };
+// The Kanban board's columns: the same callStatus values the table view's own dropdown already offers,
+// plus 'converted' (read-only, from `status`, never draggable into) -- one pipeline, not a second concept
+// that could drift out of sync with the table view.
+type PipelineColumn = CallStatus | 'converted';
+const PIPELINE_COLUMNS: PipelineColumn[] = ['pending', 'callback', 'contacted', 'unreachable', 'not_interested', 'converted'];
+const COLUMN_LABEL: Record<PipelineColumn, string> = {
+  pending: 'Pending',
+  callback: 'Callback',
+  contacted: 'Contacted',
+  unreachable: 'Unreachable',
+  not_interested: 'Not interested',
+  converted: 'Converted',
+};
+const COLUMN_HEADER_STYLE: Record<PipelineColumn, string> = {
+  pending: 'bg-slate-100 text-slate-600',
+  callback: 'bg-amber-50 text-amber-700',
+  contacted: 'bg-sky-50 text-sky-700',
+  unreachable: 'bg-red-50 text-[#B91C1C]',
+  not_interested: 'bg-slate-200 text-slate-600',
+  converted: 'bg-emerald-50 text-emerald-700',
+};
+function columnOf(l: Lead): PipelineColumn {
+  return l.status === 'converted' ? 'converted' : l.callStatus;
+}
+
+const CALL_STATUS_LABEL: Record<CallStatus, string> = {
+  pending: 'Pending',
+  contacted: 'Contacted',
+  callback: 'Call back',
+  not_interested: 'Not interested',
+  unreachable: 'Unreachable',
+};
 
 const PRODUCT_LABEL: Record<Lead['industry'], string> = { insurance: 'Term-life insurance', lending: 'Personal loan' };
 
@@ -95,6 +146,15 @@ function lastActivity(l: Lead): number {
   return Math.max(l.capturedAt, l.resumedAt ?? 0, l.convertedAt ?? 0);
 }
 
+/** A ms timestamp as the local-time string a `<input type="datetime-local">` expects (YYYY-MM-DDTHH:mm) --
+ * built from the Date object's own local getters, not toISOString, which is UTC and would shift the
+ * displayed time for anyone not in UTC. */
+function toLocalDatetimeInputValue(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function csvCell(value: string): string {
   return `"${value.replace(/"/g, '""')}"`;
 }
@@ -109,7 +169,10 @@ function leadsToCsv(leads: Lead[]): string {
     'Drop-off reason',
     'Preferred language',
     'Created date',
+    'Category',
     'Call status',
+    'Call attempts',
+    'Scheduled callback',
     'Assigned to',
     'Follow-up notes',
     'Likelihood to convert',
@@ -123,7 +186,10 @@ function leadsToCsv(leads: Lead[]): string {
     REASON_LABEL[l.reason] ?? l.reason,
     LANGUAGE_LABEL[l.lang] ?? l.lang,
     new Date(l.capturedAt).toISOString().slice(0, 10),
+    CATEGORY_LABEL[l.insight.category],
     effectiveCallStatus(l),
+    String(l.callAttempts),
+    l.callbackAt ? new Date(l.callbackAt).toLocaleString() : '',
     l.assignedTo,
     l.notes,
     `${LIKELIHOOD_LABEL[l.insight.likelihood]} (${l.insight.score})`,
@@ -165,6 +231,14 @@ interface ExportLogEntry {
   client: string;
 }
 
+interface CallingBrief {
+  whereStopped: string;
+  whatTheyWanted: string;
+  assistanceNeeded: string;
+  suggestedOpening: string;
+  recommendedAction: string;
+}
+
 export default function AdminLeadsPage() {
   const [key, setKey] = useState('');
   const [keyInput, setKeyInput] = useState('');
@@ -176,6 +250,12 @@ export default function AdminLeadsPage() {
   const [transcriptLoading, setTranscriptLoading] = useState<Record<string, boolean>>({});
   const [filter, setFilter] = useState<Filter>('all');
   const [exportLog, setExportLog] = useState<ExportLogEntry[]>([]);
+  const [copiedDraftId, setCopiedDraftId] = useState<string | null>(null);
+  const [briefs, setBriefs] = useState<Record<string, CallingBrief | null>>({});
+  const [briefLoading, setBriefLoading] = useState<Record<string, boolean>>({});
+  const [view, setView] = useState<'table' | 'kanban'>('table');
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverColumn, setDragOverColumn] = useState<PipelineColumn | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -231,8 +311,18 @@ export default function AdminLeadsPage() {
       .finally(() => setTranscriptLoading((prev) => ({ ...prev, [sessionId]: false })));
   };
 
-  const updateWorkflow = (sessionId: string, patch: Partial<Pick<Lead, 'callStatus' | 'assignedTo' | 'notes'>>) => {
-    setLeads((prev) => prev?.map((l) => (l.sessionId === sessionId ? { ...l, ...patch } : l)) ?? prev);
+  const updateWorkflow = (
+    sessionId: string,
+    patch: Partial<Pick<Lead, 'callStatus' | 'assignedTo' | 'notes'>> & { callbackAt?: number | null }
+  ) => {
+    setLeads(
+      (prev) =>
+        prev?.map((l) =>
+          l.sessionId === sessionId
+            ? { ...l, ...patch, callbackAt: patch.callbackAt === null ? undefined : patch.callbackAt ?? l.callbackAt }
+            : l
+        ) ?? prev
+    );
     fetch(`/api/leads?key=${encodeURIComponent(key)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -240,6 +330,23 @@ export default function AdminLeadsPage() {
     }).catch(() => {
       // best-effort; the next 10s poll reconciles from the server if this write was lost
     });
+  };
+
+  // Copies a link that pre-fills the proposal code on the customer's own "Resume on another device" panel
+  // -- the resume KEY is never put in it (only the customer has that; see InsuranceApp.tsx's ?resume effect
+  // and vault.ts's header comment on why), so sending this link never hands a rep anything that could
+  // decrypt the draft on its own.
+  const copyResumeLink = (draftId: string) => {
+    const link = `${window.location.origin}/?resume=${encodeURIComponent(draftId)}`;
+    navigator.clipboard
+      .writeText(link)
+      .then(() => {
+        setCopiedDraftId(draftId);
+        setTimeout(() => setCopiedDraftId((prev) => (prev === draftId ? null : prev)), 2000);
+      })
+      .catch(() => {
+        // clipboard access can be blocked by the browser; the admin can still read the link from devtools/share sheet
+      });
   };
 
   // Fire-and-forget audit entry for one CSV export (the outbound workflow's own safeguards call for this:
@@ -255,6 +362,22 @@ export default function AdminLeadsPage() {
     }).catch(() => {
       // best-effort; the next poll's server-side log still has the real entry even if this call was lost
     });
+  };
+
+  // Explicit opt-in (a button the admin clicks), not automatic on expand: this is the one action on this
+  // page that spends a live model call, same reasoning as the funnel page's "Rate sentiment".
+  const generateBrief = (sessionId: string) => {
+    if (briefLoading[sessionId]) return;
+    setBriefLoading((prev) => ({ ...prev, [sessionId]: true }));
+    fetch(`/api/leads/calling-brief?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId }),
+    })
+      .then((res) => res.json())
+      .then((body: CallingBrief & { error?: string }) => setBriefs((prev) => ({ ...prev, [sessionId]: body.error ? null : body })))
+      .catch(() => setBriefs((prev) => ({ ...prev, [sessionId]: null })))
+      .finally(() => setBriefLoading((prev) => ({ ...prev, [sessionId]: false })));
   };
 
   const unlock = () => {
@@ -348,6 +471,23 @@ export default function AdminLeadsPage() {
           <section className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-[11px] text-slate-500">A lightweight outbound-calling workflow — not a CRM: call status, who's handling it, and a note, per lead.</p>
             <div className="flex items-center gap-2 shrink-0">
+              <div className="flex rounded-lg border border-slate-300 bg-white p-0.5" role="tablist" aria-label="View">
+                {(['table', 'kanban'] as const).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    role="tab"
+                    aria-selected={view === v}
+                    data-testid={`view-${v}`}
+                    onClick={() => setView(v)}
+                    className={`px-3 py-1 rounded-md text-xs font-semibold capitalize transition-colors ${
+                      view === v ? 'bg-[#DA291C] text-white' : 'text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
               <select
                 data-testid="leads-filter"
                 value={filter}
@@ -377,18 +517,32 @@ export default function AdminLeadsPage() {
           </section>
 
           {exportLog.length > 0 && (
-            <section className="p-3 rounded-xl bg-white border border-slate-200 shadow-sm">
-              <h2 className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">Recent exports (audit log)</h2>
-              <ul className="text-xs text-slate-600 space-y-0.5">
-                {exportLog.slice(0, 5).map((e, i) => (
-                  <li key={i}>
-                    {new Date(e.ts).toLocaleString()} — {e.count} lead{e.count === 1 ? '' : 's'} — {e.client}
-                  </li>
-                ))}
-              </ul>
+            <section className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm">
+              <h2 className="text-sm font-bold mb-2 text-[#111827]">Recent exports (audit log)</h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="text-slate-500">
+                    <tr>
+                      <th className="pr-3 pb-1">When</th>
+                      <th className="pr-3 pb-1">Rows</th>
+                      <th className="pb-1">Requested by</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {exportLog.slice(0, 5).map((e, i) => (
+                      <tr key={i}>
+                        <td className="pr-3 py-1.5 text-slate-600 whitespace-nowrap">{new Date(e.ts).toLocaleString()}</td>
+                        <td className="pr-3 py-1.5 tabular-nums font-semibold text-[#0f172a]">{e.count}</td>
+                        <td className="py-1.5 font-mono text-slate-500">{e.client}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </section>
           )}
 
+        {view === 'table' && (
         <section className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs" data-testid="leads-table">
@@ -401,6 +555,7 @@ export default function AdminLeadsPage() {
                   <th className="pr-3 pb-1">Why they left</th>
                   <th className="pr-3 pb-1">Language</th>
                   <th className="pr-3 pb-1">Status</th>
+                  <th className="pr-3 pb-1">Category</th>
                   <th className="pr-3 pb-1">Likelihood to convert</th>
                   <th className="pr-3 pb-1">Call status</th>
                   <th className="pr-3 pb-1">Assigned to</th>
@@ -430,6 +585,14 @@ export default function AdminLeadsPage() {
                         <td className="pr-3 py-1 text-[#0f172a]">{l.lang}</td>
                         <td className="pr-3 py-1">
                           <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${STATUS_STYLE[l.status]}`}>{l.status}</span>
+                        </td>
+                        <td className="pr-3 py-1">
+                          <span
+                            data-testid="lead-category"
+                            className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${CATEGORY_STYLE[l.insight.category]}`}
+                          >
+                            {CATEGORY_LABEL[l.insight.category]}
+                          </span>
                         </td>
                         <td className="pr-3 py-1">
                           <span
@@ -470,8 +633,8 @@ export default function AdminLeadsPage() {
                       </tr>
                       {isOpen && (
                         <tr data-testid="lead-detail">
-                          <td colSpan={11} className="bg-slate-50 px-3 py-3">
-                            <div className="grid sm:grid-cols-3 gap-4">
+                          <td colSpan={12} className="bg-slate-50 px-3 py-3">
+                            <div className="grid sm:grid-cols-4 gap-4">
                               <div>
                                 <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">Why this score</h3>
                                 <ul className="text-xs text-slate-700 space-y-0.5 list-disc pl-4">
@@ -509,6 +672,51 @@ export default function AdminLeadsPage() {
                                   rows={4}
                                   className="w-full text-xs rounded-md border border-slate-300 bg-white px-2 py-1 text-[#0f172a] placeholder:text-slate-400 resize-none"
                                 />
+                                {l.draftId && l.status !== 'converted' && (
+                                  <button
+                                    type="button"
+                                    data-testid="copy-resume-link"
+                                    onClick={() => copyResumeLink(l.draftId!)}
+                                    className="mt-2 text-xs font-semibold px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[#0f172a] hover:bg-slate-50 transition-colors"
+                                  >
+                                    {copiedDraftId === l.draftId ? 'Copied!' : 'Copy resume link'}
+                                  </button>
+                                )}
+                              </div>
+                              <div onClick={(e) => e.stopPropagation()}>
+                                <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">Callback &amp; attempts</h3>
+                                <p className="text-xs text-slate-700 mb-2">
+                                  {l.callAttempts} attempt{l.callAttempts === 1 ? '' : 's'}
+                                  {l.lastCallAt ? ` · last ${new Date(l.lastCallAt).toLocaleString()}` : ''}
+                                </p>
+                                <label className="block text-[11px] text-slate-500 mb-1">Schedule a callback</label>
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    data-testid="lead-callback-at"
+                                    type="datetime-local"
+                                    defaultValue={l.callbackAt ? toLocalDatetimeInputValue(l.callbackAt) : ''}
+                                    onChange={(e) => {
+                                      const ms = e.target.value ? new Date(e.target.value).getTime() : null;
+                                      if (ms === null || Number.isFinite(ms)) updateWorkflow(l.sessionId, { callbackAt: ms });
+                                    }}
+                                    className="flex-1 text-xs rounded-md border border-slate-300 bg-white px-1.5 py-1 text-[#0f172a]"
+                                  />
+                                  {l.callbackAt && (
+                                    <button
+                                      type="button"
+                                      onClick={() => updateWorkflow(l.sessionId, { callbackAt: null })}
+                                      className="text-xs font-semibold px-2 py-1 rounded-md border border-slate-300 text-slate-600 hover:bg-white"
+                                    >
+                                      Clear
+                                    </button>
+                                  )}
+                                </div>
+                                {l.callbackAt && (
+                                  <p className="mt-1 text-[11px] text-slate-500">
+                                    Scheduled for {new Date(l.callbackAt).toLocaleString()}
+                                    {l.callbackAt < Date.now() && <span className="text-[#B91C1C] font-semibold"> · overdue</span>}
+                                  </p>
+                                )}
                               </div>
                             </div>
                             <div className="mt-4">
@@ -532,6 +740,50 @@ export default function AdminLeadsPage() {
                                 </ul>
                               )}
                             </div>
+                            <div className="mt-4" onClick={(e) => e.stopPropagation()}>
+                              <div className="flex items-center justify-between mb-1">
+                                <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Calling brief</h3>
+                                {!briefs[l.sessionId] && (
+                                  <button
+                                    type="button"
+                                    data-testid="generate-brief"
+                                    onClick={() => generateBrief(l.sessionId)}
+                                    disabled={briefLoading[l.sessionId]}
+                                    className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[#0f172a] hover:bg-slate-50 disabled:opacity-50 transition-colors"
+                                  >
+                                    {briefLoading[l.sessionId] ? 'Writing…' : 'Generate calling brief'}
+                                  </button>
+                                )}
+                              </div>
+                              {briefs[l.sessionId] ? (
+                                <dl data-testid="lead-brief" className="text-xs text-slate-700 space-y-1.5">
+                                  <div>
+                                    <dt className="font-semibold text-[#0f172a]">Where they stopped</dt>
+                                    <dd>{briefs[l.sessionId]!.whereStopped}</dd>
+                                  </div>
+                                  <div>
+                                    <dt className="font-semibold text-[#0f172a]">What they wanted</dt>
+                                    <dd>{briefs[l.sessionId]!.whatTheyWanted}</dd>
+                                  </div>
+                                  <div>
+                                    <dt className="font-semibold text-[#0f172a]">Assistance needed</dt>
+                                    <dd>{briefs[l.sessionId]!.assistanceNeeded}</dd>
+                                  </div>
+                                  <div>
+                                    <dt className="font-semibold text-[#0f172a]">Suggested opening</dt>
+                                    <dd className="italic">"{briefs[l.sessionId]!.suggestedOpening}"</dd>
+                                  </div>
+                                  <div>
+                                    <dt className="font-semibold text-[#0f172a]">Recommended action</dt>
+                                    <dd>{briefs[l.sessionId]!.recommendedAction}</dd>
+                                  </div>
+                                </dl>
+                              ) : (
+                                <p className="text-xs text-slate-500">
+                                  {briefLoading[l.sessionId] ? 'Writing a brief from this session’s own data…' : 'Not generated yet.'}
+                                </p>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       )}
@@ -543,6 +795,98 @@ export default function AdminLeadsPage() {
             {filteredLeads.length === 0 && <p className="text-xs text-slate-500 mt-2">No leads match this filter.</p>}
           </div>
         </section>
+        )}
+
+        {view === 'kanban' && (
+          // w-full/min-w-0 keep this section bound to the viewport rather than the wide row of columns
+          // inside it; pr-4 on that row is what actually fixed the last column (Converted) sitting flush
+          // against the edge with no breathing room, found live after the first version shipped.
+          <section className="w-full min-w-0 overflow-x-auto">
+            <div className="flex gap-3 min-w-max pb-2 pr-4">
+              {PIPELINE_COLUMNS.map((col) => {
+                const colLeads = filteredLeads.filter((l) => columnOf(l) === col);
+                return (
+                  <div
+                    key={col}
+                    data-testid={`kanban-column-${col}`}
+                    onDragOver={(e) => {
+                      if (col === 'converted') return; // converted is read from real payment status, never a drop target
+                      e.preventDefault();
+                      setDragOverColumn(col);
+                    }}
+                    onDragLeave={() => setDragOverColumn((prev) => (prev === col ? null : prev))}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDragOverColumn(null);
+                      const sessionId = e.dataTransfer.getData('text/plain');
+                      if (col !== 'converted' && sessionId) updateWorkflow(sessionId, { callStatus: col });
+                    }}
+                    className={`w-64 shrink-0 rounded-xl border bg-slate-50 p-2 transition-colors ${
+                      dragOverColumn === col ? 'border-[#DA291C] bg-red-50/40' : 'border-slate-200'
+                    }`}
+                  >
+                    <div className={`flex items-center justify-between rounded-lg px-2 py-1.5 mb-2 ${COLUMN_HEADER_STYLE[col]}`}>
+                      <span className="text-xs font-bold">{COLUMN_LABEL[col]}</span>
+                      <span className="text-xs font-bold tabular-nums">{colLeads.length}</span>
+                    </div>
+                    <div className="space-y-2 min-h-[2rem]">
+                      {colLeads.map((l) => (
+                        <div
+                          key={l.sessionId}
+                          data-testid="kanban-card"
+                          data-draft-id={l.draftId || ''}
+                          draggable={col !== 'converted'}
+                          onDragStart={(e) => {
+                            setDraggingId(l.sessionId);
+                            e.dataTransfer.setData('text/plain', l.sessionId);
+                            e.dataTransfer.effectAllowed = 'move';
+                          }}
+                          onDragEnd={() => setDraggingId(null)}
+                          onClick={() => {
+                            setView('table');
+                            setExpanded(l.sessionId);
+                            loadTranscript(l.sessionId);
+                          }}
+                          className={`rounded-lg border border-slate-200 bg-white p-2.5 shadow-sm cursor-pointer hover:border-slate-300 transition-opacity ${
+                            draggingId === l.sessionId ? 'opacity-40' : ''
+                          } ${col !== 'converted' ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                        >
+                          <div className="flex items-start justify-between gap-1">
+                            <span className="text-xs font-bold text-[#0f172a] truncate">{l.name || l.mobile || 'Unnamed lead'}</span>
+                            <span
+                              className={`shrink-0 px-1.5 py-0.5 rounded border text-[10px] font-semibold ${LIKELIHOOD_STYLE[l.insight.likelihood]}`}
+                            >
+                              {LIKELIHOOD_LABEL[l.insight.likelihood]}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-500">
+                            {PRODUCT_LABEL[l.industry]} · Step {l.step} of 5
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${CATEGORY_STYLE[l.insight.category]}`}>
+                              {CATEGORY_LABEL[l.insight.category]}
+                            </span>
+                            {l.assignedTo && (
+                              <span className="px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 text-[10px] font-semibold text-slate-600">
+                                {l.assignedTo}
+                              </span>
+                            )}
+                          </div>
+                          {l.callbackAt && (
+                            <div className={`mt-1.5 text-[10px] font-semibold ${l.callbackAt < Date.now() ? 'text-[#B91C1C]' : 'text-slate-500'}`}>
+                              Callback {new Date(l.callbackAt).toLocaleString()}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                      {colLeads.length === 0 && <p className="text-[11px] text-slate-400 px-1 py-2">No leads here.</p>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
         </>
           );
         })()

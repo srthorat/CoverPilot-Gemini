@@ -11,11 +11,11 @@ import { scoreLead } from '@/lib/lead-insights';
  *
  *   POST  { sessionId, draftId?, name, mobile, step, industry, lang }         -> recordLead (create/update by sessionId)
  *   POST  { draftId, status: 'resumed' | 'converted' }                       -> markLeadStatus (found by draftId)
- *   POST  { sessionId, callStatus?, assignedTo?, notes? } + ?key=/X-Admin-Key -> updateLeadWorkflow, the
- *         outbound-calling fields the admin page's own rows edit (call status, assigned agent, follow-up
- *         notes). Unlike the two calls above, this one is admin-only: the customer-facing app never sends
- *         it, so it's gated behind ADMIN_KEY the same way GET is, instead of being open like a lead's own
- *         self-reported capture has to be.
+ *   POST  { sessionId, callStatus?, assignedTo?, notes?, callbackAt? } + ?key=/X-Admin-Key -> updateLeadWorkflow,
+ *         the outbound-calling fields the admin page's own rows edit (call status, assigned agent, follow-up
+ *         notes, a scheduled callback time -- null clears it). Unlike the two calls above, this one is
+ *         admin-only: the customer-facing app never sends it, so it's gated behind ADMIN_KEY the same way
+ *         GET is, instead of being open like a lead's own self-reported capture has to be.
  *   POST  { exportCount } + ?key=/X-Admin-Key -> recordExport, the audit trail entry for one CSV download
  *         from the leads page (who, by IP/stamped client id, and how many rows). Admin-gated, same as above.
  *   GET   the admin list, each row enriched with an `insight` (score, likelihood to convert, what the
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
   if (!read.ok) return read.response;
   const body = read.body ?? {};
 
-  if (body.callStatus !== undefined || body.assignedTo !== undefined || body.notes !== undefined) {
+  if (body.callStatus !== undefined || body.assignedTo !== undefined || body.notes !== undefined || body.callbackAt !== undefined) {
     const authError = adminKeyError(req);
     if (authError) return authError;
     const ok = updateLeadWorkflow(body);

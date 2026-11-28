@@ -760,6 +760,18 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   useEffect(() => {
     if (!initialPresenter && new URLSearchParams(window.location.search).has('presenter')) setPresenterMode(true);
   }, [initialPresenter]);
+  // A rep can send ?resume=NXP-XXXXXXXX (built from a lead's own draftId, see /admin/leads) to pre-fill
+  // the proposal code on the "Resume on another device" panel and open it directly. The customer still
+  // has to type their own resume key themselves -- the key is never put in a link, so it never reaches
+  // the server or a rep's hands; this preserves the zero-knowledge guarantee vault.ts's header describes.
+  // Read after mount, same reasoning as the ?presenter effect above (avoids a hydration mismatch).
+  useEffect(() => {
+    const code = normalizeCode(new URLSearchParams(window.location.search).get('resume') || '');
+    if (!/^NXP-[A-HJKMNP-Z2-9]{8}$/.test(code)) return;
+    setRemoteId(code);
+    setShowResumePanel(true);
+    window.history.replaceState({}, '', window.location.pathname);
+  }, []);
   const devRef = useRef<boolean>(false);
   // "What the agent sees": the last frame + state actually sent to Muse Spark.
   const [agentView, setAgentView] = useState<{ frameDataUrl: string | null; sentAt: number | null; step: number | null }>({
