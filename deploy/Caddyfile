@@ -1,3 +1,10 @@
+# Glob import so a fresh host with an empty (or missing) Caddyfile.d/ still adapts cleanly: Caddy
+# only errors on a missing *exact* path, never on a glob with zero matches. Drop a .caddy file into
+# Caddyfile.d/ on the server for routing anything that isn't part of this deploy (e.g. another site
+# sharing the host) — deploy.sh only ever sends docker-compose.yml and this Caddyfile by name, so
+# Caddyfile.d/ survives every redeploy untouched.
+import Caddyfile.d/*
+
 {$PUBLIC_HOST} {
 	encode zstd gzip
 	# Access log (JSON) for the traffic monitor: route, status, client address. Rolls at 50 MB, keeps two files.
