@@ -230,4 +230,64 @@ test.describe('admin pages', () => {
     await expect(transcript).not.toContainText('9876543210');
     await expect(transcript).toContainText('Accidental death is covered');
   });
+
+  test('ADMIN-07: the leads filter narrows the table and export, and export leaves an audit log entry', async ({ page, context }) => {
+    const sessionId = `admin07-${Date.now()}`;
+    const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    const draftId = `NXP-${Array.from({ length: 8 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('')}`;
+    const leadRes = await page.request.post('/api/leads', {
+      data: { sessionId, draftId, name: 'Priya Sharma', mobile: '9876543210', step: 2, industry: 'insurance', lang: 'en' },
+    });
+    expect(leadRes.ok()).toBeTruthy();
+
+    const admin = await context.newPage();
+    await admin.goto('/admin/leads');
+    await unlock(admin, ADMIN_KEY!);
+    const row = admin.locator(`[data-testid="lead-row"][data-draft-id="${draftId}"]`);
+    await expect(row).toBeVisible({ timeout: 15_000 });
+
+    // "Pending calls" keeps a fresh, un-contacted lead; "Converted" does not.
+    await admin.getByTestId('leads-filter').selectOption('pending');
+    await expect(row).toBeVisible();
+    await admin.getByTestId('leads-filter').selectOption('converted');
+    await expect(row).toHaveCount(0);
+    await admin.getByTestId('leads-filter').selectOption('all');
+    await expect(row).toBeVisible();
+
+    const before = (await (await page.request.get(`/api/leads?key=${encodeURIComponent(ADMIN_KEY!)}`)).json()).exportLog.length;
+    const [download] = await Promise.all([admin.waitForEvent('download'), admin.getByTestId('export-csv-button').click()]);
+    expect(await download.path()).toBeTruthy();
+    await expect
+      .poll(async () => (await (await page.request.get(`/api/leads?key=${encodeURIComponent(ADMIN_KEY!)}`)).json()).exportLog.length, {
+        timeout: 10_000,
+      })
+      .toBeGreaterThan(before);
+  });
+
+  test('ADMIN-08: the funnel page shows every step reached and the masked transcript for a session, no live model call', async ({
+    page,
+    context,
+  }) => {
+    const sessionId = `admin08-${Date.now()}`;
+    await page.request.post('/api/telemetry', { data: { sessionId, event: 'step_reached', step: 1 } });
+    await page.request.post('/api/telemetry', { data: { sessionId, event: 'step_reached', step: 2 } });
+    await page.request.post('/api/telemetry', { data: { sessionId, event: 'guardian_opened', step: 2 } });
+    await page.request.post('/api/transcript', { data: { sessionId, sender: 'user', text: 'What riders are available?' } });
+    await page.request.post('/api/transcript', { data: { sessionId, sender: 'agent', role: 'cobrowse', text: 'Critical illness, accidental death and waiver of premium.' } });
+
+    const admin = await context.newPage();
+    await admin.goto('/admin');
+    await unlock(admin, ADMIN_KEY!);
+    const row = admin.locator('tbody tr', { hasText: sessionId.slice(0, 8) });
+    await expect(row.first()).toBeVisible({ timeout: 15_000 });
+    await row.first().click();
+
+    await expect(admin.getByText('All steps')).toBeVisible();
+    await expect(admin.getByText(/step_reached \(step 2\)/)).toBeVisible();
+    await expect(admin.getByText(/guardian_opened/).first()).toBeVisible();
+    await expect(admin.getByText(/Critical illness, accidental death/)).toBeVisible({ timeout: 15_000 });
+    // The sentiment button is present but deliberately not clicked here -- rating is a live model call,
+    // and this file's whole suite is meant to stay free of those; see api/transcript/sentiment/route.ts.
+    await expect(admin.getByRole('button', { name: 'Rate sentiment' })).toBeVisible();
+  });
 });

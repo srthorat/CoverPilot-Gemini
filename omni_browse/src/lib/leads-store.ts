@@ -232,8 +232,66 @@ export function getLeads(): LeadRecord[] {
   return [...leads.values()].sort((a, b) => lastActivity(b) - lastActivity(a));
 }
 
+export interface ExportLogEntry {
+  ts: number;
+  count: number;
+  /** Who exported, as far as this demo can tell: there is one shared ADMIN_KEY, not per-admin accounts, so
+   * this is the requester's IP/stamped client id (rate-limit.ts's clientKey), not a name. */
+  client: string;
+}
+
+const MAX_EXPORT_LOG = 200;
+let exportLog: ExportLogEntry[] = [];
+let exportLogLoaded = false;
+
+function exportLogPath(): string {
+  return path.join(dataDir(), 'export-log.jsonl');
+}
+
+function loadExportLogFromDisk(): void {
+  if (exportLogLoaded) return;
+  exportLogLoaded = true;
+  try {
+    const text = fs.readFileSync(exportLogPath(), 'utf8');
+    for (const line of text.split('\n').filter(Boolean).slice(-MAX_EXPORT_LOG)) {
+      try {
+        exportLog.push(JSON.parse(line));
+      } catch {
+        // skip a corrupt line
+      }
+    }
+  } catch {
+    // no file yet
+  }
+}
+
+/** Records one CSV export for the audit trail the outbound workflow's own safeguards call for ("restrict
+ * exports to authorized staff and maintain an export audit log"). Called from the API route, which already
+ * checked ADMIN_KEY before this -- this function itself trusts its caller. */
+export function recordExport(count: number, client: string): void {
+  loadExportLogFromDisk();
+  const entry: ExportLogEntry = { ts: Date.now(), count: Math.max(0, Math.trunc(count)), client: client.slice(0, 80) };
+  exportLog.push(entry);
+  if (exportLog.length > MAX_EXPORT_LOG) exportLog = exportLog.slice(-MAX_EXPORT_LOG);
+  try {
+    const dir = dataDir();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(exportLogPath(), `${JSON.stringify(entry)}\n`);
+  } catch (err) {
+    console.error('[leads] export-log disk write failed:', (err as Error)?.message || err);
+  }
+}
+
+/** Most recent exports first. */
+export function getExportLog(limit = 20): ExportLogEntry[] {
+  loadExportLogFromDisk();
+  return [...exportLog].reverse().slice(0, limit);
+}
+
 /** Test-only: clears the in-memory map so each test starts clean (disk is untouched). */
 export function resetLeadsForTests(): void {
   leads = new Map();
   loaded = true;
+  exportLog = [];
+  exportLogLoaded = true;
 }

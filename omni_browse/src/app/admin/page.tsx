@@ -7,8 +7,33 @@
 // brand (light background, ink text, brand red, the Velox CoverPilot mark) rather than a separate
 // admin-only theme, same as /admin/leads.
 
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { SessionSignals } from '@/lib/telemetry-store';
+
+interface TranscriptLine {
+  ts: number;
+  sender: 'user' | 'agent';
+  role?: 'cobrowse' | 'guardian';
+  text: string;
+}
+
+interface SentimentRating {
+  rating: 'frustrated' | 'neutral' | 'satisfied' | 'positive';
+  score: number;
+  reason: string;
+}
+
+function speakerLabel(l: TranscriptLine): string {
+  if (l.sender === 'user') return 'Customer';
+  return l.role === 'guardian' ? 'Integrity Guardian' : 'OmniCB Agent';
+}
+
+const SENTIMENT_STYLE: Record<SentimentRating['rating'], string> = {
+  frustrated: 'bg-red-50 text-[#B91C1C] border-red-200',
+  neutral: 'bg-slate-100 text-slate-600 border-slate-300',
+  satisfied: 'bg-sky-50 text-sky-700 border-sky-200',
+  positive: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+};
 
 interface DropOff {
   fromStep: number;
@@ -75,6 +100,11 @@ export default function AdminPage() {
   const [leadsOverview, setLeadsOverview] = useState<LeadsOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [expandedSession, setExpandedSession] = useState<string | null>(null);
+  const [transcripts, setTranscripts] = useState<Record<string, TranscriptLine[]>>({});
+  const [transcriptLoading, setTranscriptLoading] = useState<Record<string, boolean>>({});
+  const [sentiments, setSentiments] = useState<Record<string, SentimentRating | null>>({});
+  const [sentimentLoading, setSentimentLoading] = useState<Record<string, boolean>>({});
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -134,6 +164,36 @@ export default function AdminPage() {
       if (timerRef.current) clearInterval(timerRef.current);
     };
   }, [key]);
+
+  // Lazy, one session at a time, only once a row is actually expanded -- same reasoning as the leads
+  // page's own loadTranscript: no reason to pull every session's conversation on every 10s poll.
+  const loadTranscript = (sessionId: string) => {
+    if (transcripts[sessionId] || transcriptLoading[sessionId]) return;
+    setTranscriptLoading((prev) => ({ ...prev, [sessionId]: true }));
+    fetch(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}&key=${encodeURIComponent(key)}`, { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((body: { lines?: TranscriptLine[] }) => setTranscripts((prev) => ({ ...prev, [sessionId]: body.lines ?? [] })))
+      .catch(() => setTranscripts((prev) => ({ ...prev, [sessionId]: [] })))
+      .finally(() => setTranscriptLoading((prev) => ({ ...prev, [sessionId]: false })));
+  };
+
+  // Explicit opt-in (a button the admin clicks), not automatic on expand: this is the one action on this
+  // page that spends a live model call, so it only runs when actually asked for.
+  const rateSentiment = (sessionId: string) => {
+    if (sentimentLoading[sessionId]) return;
+    setSentimentLoading((prev) => ({ ...prev, [sessionId]: true }));
+    fetch(`/api/transcript/sentiment?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId }),
+    })
+      .then((res) => res.json())
+      .then((body: SentimentRating & { error?: string }) =>
+        setSentiments((prev) => ({ ...prev, [sessionId]: body.error ? null : body }))
+      )
+      .catch(() => setSentiments((prev) => ({ ...prev, [sessionId]: null })))
+      .finally(() => setSentimentLoading((prev) => ({ ...prev, [sessionId]: false })));
+  };
 
   const unlock = () => {
     const trimmed = keyInput.trim();
@@ -313,7 +373,10 @@ export default function AdminPage() {
 
           <section className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm">
             <h2 className="text-sm font-bold mb-1 text-[#111827]">Recent sessions</h2>
-            <p className="text-[11px] text-slate-500 mb-2">One line per visitor, most recent first — what they actually did, not a raw event feed.</p>
+            <p className="text-[11px] text-slate-500 mb-2">
+              One line per visitor, most recent first — what they actually did, not a raw event feed. Click a row for every
+              step reached, the session's own conversation, and an on-demand sentiment rating.
+            </p>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="text-slate-500">
@@ -325,14 +388,98 @@ export default function AdminPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {data.recentSessions.map((s) => (
-                    <tr key={s.sessionId}>
-                      <td className="pr-3 py-1.5 font-mono text-slate-500 align-top">{s.sessionId.slice(0, 8)}</td>
-                      <td className="pr-3 py-1.5 tabular-nums text-slate-500 align-top whitespace-nowrap">{formatDuration(s.durationMs)}</td>
-                      <td className="pr-3 py-1.5 text-[#0f172a] align-top">{describeSession(s)}</td>
-                      <td className="py-1.5 text-slate-500 align-top whitespace-nowrap">{new Date(s.lastTs).toLocaleTimeString()}</td>
-                    </tr>
-                  ))}
+                  {data.recentSessions.map((s) => {
+                    const isOpen = expandedSession === s.sessionId;
+                    const sentiment = sentiments[s.sessionId];
+                    return (
+                      <Fragment key={s.sessionId}>
+                        <tr
+                          onClick={() => {
+                            const next = isOpen ? null : s.sessionId;
+                            setExpandedSession(next);
+                            if (next) loadTranscript(next);
+                          }}
+                          className="cursor-pointer hover:bg-slate-50"
+                        >
+                          <td className="pr-3 py-1.5 font-mono text-slate-500 align-top">{s.sessionId.slice(0, 8)}</td>
+                          <td className="pr-3 py-1.5 tabular-nums text-slate-500 align-top whitespace-nowrap">{formatDuration(s.durationMs)}</td>
+                          <td className="pr-3 py-1.5 text-[#0f172a] align-top">{describeSession(s)}</td>
+                          <td className="py-1.5 text-slate-500 align-top whitespace-nowrap">{new Date(s.lastTs).toLocaleTimeString()}</td>
+                        </tr>
+                        {isOpen && (
+                          <tr>
+                            <td colSpan={4} className="bg-slate-50 px-3 py-3">
+                              <div className="grid sm:grid-cols-3 gap-4">
+                                <div>
+                                  <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">All steps</h3>
+                                  {s.timeline.length === 0 ? (
+                                    <p className="text-xs text-slate-500">No telemetry recorded.</p>
+                                  ) : (
+                                    <ul className="text-xs text-slate-700 space-y-0.5 max-h-56 overflow-y-auto">
+                                      {s.timeline.map((e, i) => (
+                                        <li key={i} className="flex gap-2">
+                                          <span className="text-slate-400 tabular-nums shrink-0">{new Date(e.ts).toLocaleTimeString()}</span>
+                                          <span>
+                                            {e.event}
+                                            {e.step ? ` (step ${e.step})` : ''}
+                                            {e.lang ? ` · ${e.lang}` : ''}
+                                          </span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+                                <div>
+                                  <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">
+                                    Conversation (identity numbers masked)
+                                  </h3>
+                                  {transcriptLoading[s.sessionId] ? (
+                                    <p className="text-xs text-slate-500">Loading…</p>
+                                  ) : !transcripts[s.sessionId] || transcripts[s.sessionId].length === 0 ? (
+                                    <p className="text-xs text-slate-500">No transcript recorded for this session.</p>
+                                  ) : (
+                                    <ul className="text-xs text-slate-700 space-y-1 max-h-56 overflow-y-auto">
+                                      {transcripts[s.sessionId].map((t, i) => (
+                                        <li key={i} className="flex gap-2">
+                                          <span className="text-slate-400 tabular-nums shrink-0 w-16">{new Date(t.ts).toLocaleTimeString()}</span>
+                                          <span>
+                                            <strong className="text-[#0f172a]">{speakerLabel(t)}:</strong> {t.text}
+                                          </span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+                                <div onClick={(e) => e.stopPropagation()}>
+                                  <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">Conversation sentiment</h3>
+                                  {sentiment ? (
+                                    <div className="space-y-1">
+                                      <span className={`inline-block px-2 py-0.5 rounded-md border text-[11px] font-semibold capitalize ${SENTIMENT_STYLE[sentiment.rating]}`}>
+                                        {sentiment.rating} · {sentiment.score}/5
+                                      </span>
+                                      <p className="text-xs text-slate-600">{sentiment.reason}</p>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => rateSentiment(s.sessionId)}
+                                      disabled={sentimentLoading[s.sessionId] || !transcripts[s.sessionId]?.length}
+                                      className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[#0f172a] hover:bg-slate-50 disabled:opacity-50 transition-colors"
+                                    >
+                                      {sentimentLoading[s.sessionId] ? 'Rating…' : 'Rate sentiment'}
+                                    </button>
+                                  )}
+                                  {!transcriptLoading[s.sessionId] && !transcripts[s.sessionId]?.length && (
+                                    <p className="text-[11px] text-slate-500 mt-1">No conversation to rate yet.</p>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
               {data.recentSessions.length === 0 && <p className="text-xs text-slate-500 mt-2">No sessions yet.</p>}

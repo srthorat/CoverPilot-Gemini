@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getLeads, markLeadStatus, recordLead, resetLeadsForTests, updateLeadWorkflow } from './leads-store.ts';
+import { getExportLog, getLeads, markLeadStatus, recordExport, recordLead, resetLeadsForTests, updateLeadWorkflow } from './leads-store.ts';
 
 beforeEach(() => {
   resetLeadsForTests();
@@ -127,4 +127,18 @@ test('once any row for a draftId is converted, a later recordLead for that draft
   const rows = getLeads().filter((r) => r.draftId === 'NXP-7KQ2M9XD');
   assert.equal(rows.length, 1); // the second recordLead call never created a row for s2
   assert.equal(rows[0].status, 'converted');
+});
+
+test('recordExport appends to the audit log, most recent first', () => {
+  recordExport(3, '203.0.113.1');
+  recordExport(7, '203.0.113.2');
+  const log = getExportLog();
+  assert.equal(log.length, 2);
+  assert.deepEqual([log[0].count, log[1].count], [7, 3]); // most recent first
+  assert.equal(log[0].client, '203.0.113.2');
+});
+
+test('getExportLog respects its limit', () => {
+  for (let i = 0; i < 5; i++) recordExport(i, 'client');
+  assert.equal(getExportLog(2).length, 2);
 });

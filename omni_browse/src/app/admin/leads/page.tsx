@@ -143,6 +143,28 @@ function downloadLeadsCsv(leads: Lead[]): void {
   URL.revokeObjectURL(url);
 }
 
+type Filter = 'all' | 'pending' | 'contacted' | 'converted';
+
+const FILTER_LABEL: Record<Filter, string> = {
+  all: 'All leads',
+  pending: 'Pending calls',
+  contacted: 'Contacted',
+  converted: 'Converted',
+};
+
+function matchesFilter(l: Lead, filter: Filter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'converted') return l.status === 'converted';
+  if (l.status === 'converted') return false;
+  return filter === 'pending' ? l.callStatus === 'pending' : l.callStatus !== 'pending';
+}
+
+interface ExportLogEntry {
+  ts: number;
+  count: number;
+  client: string;
+}
+
 export default function AdminLeadsPage() {
   const [key, setKey] = useState('');
   const [keyInput, setKeyInput] = useState('');
@@ -152,6 +174,8 @@ export default function AdminLeadsPage() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [transcripts, setTranscripts] = useState<Record<string, TranscriptLine[]>>({});
   const [transcriptLoading, setTranscriptLoading] = useState<Record<string, boolean>>({});
+  const [filter, setFilter] = useState<Filter>('all');
+  const [exportLog, setExportLog] = useState<ExportLogEntry[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -179,6 +203,7 @@ export default function AdminLeadsPage() {
           return;
         }
         setLeads(body.leads);
+        setExportLog(body.exportLog ?? []);
         setError(null);
         setUpdatedAt(Date.now());
       } catch (e: any) {
@@ -214,6 +239,21 @@ export default function AdminLeadsPage() {
       body: JSON.stringify({ sessionId, ...patch }),
     }).catch(() => {
       // best-effort; the next 10s poll reconciles from the server if this write was lost
+    });
+  };
+
+  // Fire-and-forget audit entry for one CSV export (the outbound workflow's own safeguards call for this:
+  // "restrict exports to authorized staff and maintain an export audit log"). Logged optimistically in the
+  // visible list too, so the admin sees their own export immediately rather than waiting for the next poll.
+  const logExport = (count: number) => {
+    const entry: ExportLogEntry = { ts: Date.now(), count, client: 'you' };
+    setExportLog((prev) => [entry, ...prev].slice(0, 20));
+    fetch(`/api/leads?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ exportCount: count }),
+    }).catch(() => {
+      // best-effort; the next poll's server-side log still has the real entry even if this call was lost
     });
   };
 
@@ -287,6 +327,9 @@ export default function AdminLeadsPage() {
       {!leads ? (
         <p className="text-sm text-slate-500">Loading…</p>
       ) : (
+        (() => {
+          const filteredLeads = leads.filter((l) => matchesFilter(l, filter));
+          return (
         <>
           <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
@@ -302,18 +345,49 @@ export default function AdminLeadsPage() {
             ))}
           </section>
 
-          <section className="flex items-center justify-between">
+          <section className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-[11px] text-slate-500">A lightweight outbound-calling workflow — not a CRM: call status, who's handling it, and a note, per lead.</p>
-            <button
-              type="button"
-              data-testid="export-csv-button"
-              onClick={() => downloadLeadsCsv(leads)}
-              disabled={leads.length === 0}
-              className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-[#0f172a] hover:bg-slate-50 disabled:opacity-50 transition-colors shrink-0"
-            >
-              Export CSV
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <select
+                data-testid="leads-filter"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value as Filter)}
+                className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[#0f172a]"
+              >
+                {(Object.keys(FILTER_LABEL) as Filter[]).map((f) => (
+                  <option key={f} value={f}>
+                    {FILTER_LABEL[f]}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                data-testid="export-csv-button"
+                onClick={() => {
+                  const filteredLeads = leads.filter((l) => matchesFilter(l, filter));
+                  downloadLeadsCsv(filteredLeads);
+                  logExport(filteredLeads.length);
+                }}
+                disabled={leads.filter((l) => matchesFilter(l, filter)).length === 0}
+                className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-[#0f172a] hover:bg-slate-50 disabled:opacity-50 transition-colors"
+              >
+                Export CSV
+              </button>
+            </div>
           </section>
+
+          {exportLog.length > 0 && (
+            <section className="p-3 rounded-xl bg-white border border-slate-200 shadow-sm">
+              <h2 className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">Recent exports (audit log)</h2>
+              <ul className="text-xs text-slate-600 space-y-0.5">
+                {exportLog.slice(0, 5).map((e, i) => (
+                  <li key={i}>
+                    {new Date(e.ts).toLocaleString()} — {e.count} lead{e.count === 1 ? '' : 's'} — {e.client}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
         <section className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm">
           <div className="overflow-x-auto">
@@ -334,7 +408,7 @@ export default function AdminLeadsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {leads.map((l) => {
+                {filteredLeads.map((l) => {
                   const isOpen = expanded === l.sessionId;
                   return (
                     <Fragment key={l.sessionId}>
@@ -466,10 +540,12 @@ export default function AdminLeadsPage() {
                 })}
               </tbody>
             </table>
-            {leads.length === 0 && <p className="text-xs text-slate-500 mt-2">No leads yet.</p>}
+            {filteredLeads.length === 0 && <p className="text-xs text-slate-500 mt-2">No leads match this filter.</p>}
           </div>
         </section>
         </>
+          );
+        })()
       )}
     </main>
   );
