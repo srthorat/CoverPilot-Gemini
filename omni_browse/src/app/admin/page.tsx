@@ -216,7 +216,12 @@ export default function AdminPage() {
             <span className="size-1.5 rounded-full bg-[#DA291C]" />
             <span>CoverPilot admin</span>
           </div>
-          <div className="text-left space-y-3">
+          {/* Password managers (Keeper, 1Password, ...) inject their own lock-icon element as a sibling
+              next to type="password" inputs after the server HTML is sent but before React hydrates, which
+              React reports as a hydration mismatch on this wrapper even though nothing is broken -- known,
+              benign, extension-caused. suppressHydrationWarning only checks one level deep, so it has to
+              sit on the element React actually flags (this div), not the input itself. */}
+          <div className="text-left space-y-3" suppressHydrationWarning>
             <p className="text-xs text-slate-500">Enter the admin key (ADMIN_KEY on the server) to see the funnel view.</p>
             <input
               type="password"

@@ -384,5 +384,15 @@ test.describe('admin pages', () => {
     await card.click();
     await expect(admin.getByTestId('leads-table')).toBeVisible();
     await expect(admin.locator('[data-testid="lead-detail"]')).toBeVisible();
+
+    // Found live (twice): the board used to be a fixed-width horizontally-scrolling row, which left the
+    // last column (Converted) needing a scroll to reach and looking cut off at the edge. It's a responsive
+    // grid now -- assert the last column's right edge is actually within the viewport at the project's
+    // standard desktop size (playwright.config.ts), not just "scrollable to eventually".
+    await admin.getByTestId('view-kanban').click();
+    const viewportWidth = admin.viewportSize()!.width;
+    const convertedBox = await admin.getByTestId('kanban-column-converted').boundingBox();
+    expect(convertedBox).toBeTruthy();
+    expect(convertedBox!.x + convertedBox!.width).toBeLessThanOrEqual(viewportWidth);
   });
 });

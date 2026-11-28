@@ -401,7 +401,12 @@ export default function AdminLeadsPage() {
             <span className="size-1.5 rounded-full bg-[#DA291C]" />
             <span>CoverPilot admin</span>
           </div>
-          <div className="text-left space-y-3">
+          {/* Password managers (Keeper, 1Password, ...) inject their own lock-icon element as a sibling
+              next to type="password" inputs after the server HTML is sent but before React hydrates, which
+              React reports as a hydration mismatch on this wrapper even though nothing is broken -- known,
+              benign, extension-caused. suppressHydrationWarning only checks one level deep, so it has to
+              sit on the element React actually flags (this div), not the input itself. */}
+          <div className="text-left space-y-3" suppressHydrationWarning>
             <p className="text-xs text-slate-500">Enter the admin key (ADMIN_KEY on the server) to see captured leads.</p>
             <input
               type="password"
@@ -798,11 +803,12 @@ export default function AdminLeadsPage() {
         )}
 
         {view === 'kanban' && (
-          // w-full/min-w-0 keep this section bound to the viewport rather than the wide row of columns
-          // inside it; pr-4 on that row is what actually fixed the last column (Converted) sitting flush
-          // against the edge with no breathing room, found live after the first version shipped.
-          <section className="w-full min-w-0 overflow-x-auto">
-            <div className="flex gap-3 min-w-max pb-2 pr-4">
+          // A responsive grid, not a horizontally-scrolling row: the first version used a fixed-width flex
+          // row (overflow-x-auto), which left the last column permanently needing a scroll to reach and,
+          // reported live, looking cut off at the viewport edge. This reflows instead -- one column per row
+          // on a phone, up to all six side by side once there's room -- so nothing is ever off-screen.
+          <section className="w-full min-w-0">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
               {PIPELINE_COLUMNS.map((col) => {
                 const colLeads = filteredLeads.filter((l) => columnOf(l) === col);
                 return (
@@ -821,7 +827,7 @@ export default function AdminLeadsPage() {
                       const sessionId = e.dataTransfer.getData('text/plain');
                       if (col !== 'converted' && sessionId) updateWorkflow(sessionId, { callStatus: col });
                     }}
-                    className={`w-64 shrink-0 rounded-xl border bg-slate-50 p-2 transition-colors ${
+                    className={`min-w-0 rounded-xl border bg-slate-50 p-2 transition-colors ${
                       dragOverColumn === col ? 'border-[#DA291C] bg-red-50/40' : 'border-slate-200'
                     }`}
                   >
