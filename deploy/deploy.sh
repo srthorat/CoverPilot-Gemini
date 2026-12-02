@@ -149,6 +149,14 @@ ssh_ "chmod 644 $REMOTE_DIR/secrets/.env.local $REMOTE_DIR/secrets/gcp-sa.json &
 echo "==> starting"
 ssh_ "cd $REMOTE_DIR && docker compose up -d"
 
+# The Caddy container is not recreated by a deploy, so a changed Caddyfile (headers, log scrubbing) would sit unused
+# until someone reloaded it. Validate first: a rejected file leaves the running config in place and fails the deploy.
+echo "==> validating and reloading the Caddyfile"
+ssh_ "cd $REMOTE_DIR && docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 && docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile" || {
+  echo "Caddy rejected the new Caddyfile, or could not reload it; it keeps running the previous config. The app image was updated." >&2
+  exit 1
+}
+
 rollback() {
   echo "==> health gate FAILED: $1" >&2
   if ssh_ "docker image inspect coverpilot:previous >/dev/null 2>&1"; then
