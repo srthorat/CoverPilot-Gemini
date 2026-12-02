@@ -72,6 +72,15 @@ else
   PUBLIC_HOST="$DERIVED_HOST"
 fi
 
+# A deploy restarts the app, which ends every live voice session. Refuse while someone is mid-session unless forced.
+# An unreachable or unparsable capacity answer (a first deploy, a host that is down) does not block.
+active_sessions() { curl -fsS --max-time 8 "https://$PUBLIC_HOST/voice-agent/api/capacity" 2>/dev/null | sed -n 's/.*"active": *\([0-9][0-9]*\).*/\1/p' || true; }
+live="$(active_sessions)"
+if [ -n "$live" ] && [ "$live" -gt 0 ] && [ "${FORCE_DEPLOY:-0}" != "1" ]; then
+  echo "$live live voice session(s) on https://$PUBLIC_HOST; a deploy would cut them off. Retry later, or set FORCE_DEPLOY=1." >&2
+  exit 1
+fi
+
 free_gb() { ssh_ "df -BG --output=avail / | tail -1 | tr -dc 0-9"; }
 echo "==> checking free disk on the host (need ${MIN_FREE_GB} GB)"
 if [ "$(free_gb)" -lt "$MIN_FREE_GB" ]; then
