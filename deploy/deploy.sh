@@ -187,6 +187,10 @@ done
 LIVE_FLAGS="$(curl -fsS --max-time 8 "https://$PUBLIC_HOST/build-flags.json" || true)"
 [ "$(printf '%s' "$LIVE_FLAGS" | tr -d '[:space:]')" = "$(printf '%s' "$BUILT_FLAGS" | tr -d '[:space:]')" ] || rollback "the live /build-flags.json ('$LIVE_FLAGS') is not what was built"
 
+# Only after the new version is proven healthy: drop per-commit image tags that are neither the running image nor the
+# rollback image, then any dangling layers. Without this each deploy leaves another ~3 GB behind on a 29 GB host.
+ssh_ "cur=\$(docker image inspect -f '{{.Id}}' $TAG); prev=\$(docker image inspect -f '{{.Id}}' coverpilot:previous 2>/dev/null || true); for t in \$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^coverpilot:[0-9a-f]{7}(-dirty)?\$' || true); do id=\$(docker image inspect -f '{{.Id}}' \$t); [ \"\$id\" = \"\$cur\" ] || [ \"\$id\" = \"\$prev\" ] || docker rmi \$t >/dev/null; done; docker image prune -f >/dev/null" || echo "(image cleanup skipped)" >&2
+
 echo
 echo "Deployed. Open https://$PUBLIC_HOST (presenter view: https://$PUBLIC_HOST/presenter)"
 echo "Live build flags: $LIVE_FLAGS"
