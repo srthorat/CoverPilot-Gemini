@@ -12,12 +12,25 @@
 #   secrets/gcp-sa.json  the Vertex AI service-account key (deploy.sh writes a harmless placeholder here
 #                        on a Meta-only deploy, so the bind mount always has a file to attach to).
 # See support/docs/DEPLOY.md for the full steps.
+
+# Docker's json-file driver keeps every line forever unless told otherwise; the agent used to log at DEBUG, so
+# a long-running host slowly filled its disk (audit OPS-8, PERF-3). Rotated: at most 5 x 20 MB per service.
+x-logging: &rotated-logs
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   coverpilot:
     image: ${COVERPILOT_IMAGE:-coverpilot:amd64}
     extra_hosts:
       - "host.docker.internal:host-gateway"   # only used by the optional Meta MMS TTS (MMS_TTS_URL)
     restart: unless-stopped
+    logging: *rotated-logs
+    # Deliberately no `healthcheck:` here. "Healthy" is defined by the image's own HEALTHCHECK (docker/healthcheck.py:
+    # the web app answers and the agent's /api/health reports healthy). A compose-level copy would override it and
+    # mark a rolled-back older image unhealthy, since an older agent has no /api/health.
     expose:
       - "3000"
     environment:
@@ -32,6 +45,7 @@ services:
   caddy:
     image: caddy:2
     restart: unless-stopped
+    logging: *rotated-logs
     depends_on:
       - coverpilot
     ports:

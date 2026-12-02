@@ -66,6 +66,7 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 
 from coverpilot import cases
 from coverpilot.capacity import BUSY_MESSAGE, CapMiddleware, SessionCap, max_sessions_from_env
+from coverpilot.runtime_config import ensure_allowed_origins, health_report, install_log_level_override
 from coverpilot.livekit_guard import ClientLimiter, RateLimited, SessionBusy, client_key, join_deadline_from_env, run_until_done_or_unjoined
 from coverpilot.config import Settings
 from coverpilot.diag import install_diag_signal, schedule_release, start_memory_trim
@@ -1067,6 +1068,12 @@ if __name__ == "__main__":
     from pipecat.runner.run import app as _runner_app
     from pipecat.runner.run import main
 
+    # Explicit CORS origins instead of pipecat's credentialed wildcard (audit SEC-3), and an INFO log level instead
+    # of its hard-coded DEBUG (audit PERF-3). Both are settings: PIPECAT_ALLOWED_ORIGINS / --allowed-origins and
+    # COVERPILOT_LOG_LEVEL=DEBUG. See coverpilot/runtime_config.py.
+    ensure_allowed_origins()
+    logger.info(f"[config] log level {install_log_level_override(logger)}; CORS origins from PIPECAT_ALLOWED_ORIGINS")
+
     _runner_app.add_middleware(CapMiddleware, cap=SESSION_CAP)
 
     @_runner_app.get("/api/capacity")
@@ -1075,6 +1082,15 @@ if __name__ == "__main__":
         from fastapi.responses import JSONResponse
 
         return JSONResponse(SESSION_CAP.status(), headers={"Cache-Control": "no-store"})
+
+    @_runner_app.get("/api/health")
+    async def health():
+        """Container healthcheck. Proves the LiveKit path is configured (credentials present, a token signs) without
+        spending anything or touching the network. Not proxied to browsers (see omni_browse/next.config.ts)."""
+        from fastapi.responses import JSONResponse
+
+        status, body = health_report(SESSION_CAP.status())
+        return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
 
     @_runner_app.post("/api/livekit/connect")
     async def livekit_connect(request: Request):
