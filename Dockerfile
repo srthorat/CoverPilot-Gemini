@@ -32,6 +32,15 @@ ENV NEXT_PUBLIC_ALLOW_OWN_FILES=$NEXT_PUBLIC_ALLOW_OWN_FILES
 # build arg silently builds Meta-wording UI, since it reads the compiled-in default instead of the live setting.
 ARG NEXT_PUBLIC_MODEL_PROVIDER=meta
 ENV NEXT_PUBLIC_MODEL_PROVIDER=$NEXT_PUBLIC_MODEL_PROVIDER
+# Browser voice transport: "webrtc" (SmallWebRTC, default) or "livekit". Same build-time rule as above, and it was
+# missing here on 1-2 Dec 2026, so a build passing --build-arg NEXT_PUBLIC_VOICE_TRANSPORT=livekit silently shipped
+# a bundle with the flag false. deploy.sh now checks the built bundle for this value and aborts on a mismatch.
+ARG NEXT_PUBLIC_VOICE_TRANSPORT=webrtc
+ENV NEXT_PUBLIC_VOICE_TRANSPORT=$NEXT_PUBLIC_VOICE_TRANSPORT
+# Records the flag values the build below actually sees, served as /build-flags.json. deploy.sh reads it from the
+# built image (and again from the live site) and aborts if a build arg did not reach the build. Non-secret.
+RUN printf '{"voiceTransport":"%s","modelProvider":"%s","allowOwnFiles":"%s"}\n' \
+    "$NEXT_PUBLIC_VOICE_TRANSPORT" "$NEXT_PUBLIC_MODEL_PROVIDER" "$NEXT_PUBLIC_ALLOW_OWN_FILES" > public/build-flags.json
 RUN pnpm build && pnpm prune --prod
 
 

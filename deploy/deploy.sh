@@ -8,29 +8,36 @@
 #
 # - A bare IP is served as <ip>.sslip.io so Caddy can get a real certificate without a domain.
 # - The host needs Docker with the compose plugin and ports 80 and 443 open (plus SSH).
-# - The image is built for linux/amd64 (most EC2 types). For Graviton (arm64) set PLATFORM=linux/arm64.
+# - The image platform is taken from the host (uname -m). Set PLATFORM=linux/arm64 or linux/amd64 only to assert it:
+#   a mismatch with the host aborts instead of shipping an image the host cannot run.
 # - Extra ssh/scp options (for example -i key.pem) go in SSH_OPTS; extra docker build flags
 #   (for example --build-arg NEXT_PUBLIC_ALLOW_OWN_FILES=true) go in BUILD_ARGS.
 # - For MODEL_PROVIDER=vertex, set GCP_SA_KEY=/path/to/service-account.json: it is uploaded to
 #   secrets/gcp-sa.json on the host and GOOGLE_APPLICATION_CREDENTIALS in the sent env file is rewritten
 #   to the in-container path (/app/secrets/gcp-sa.json) regardless of what it says locally. Without
 #   GCP_SA_KEY a harmless placeholder file is written instead, so the bind mount always has a target.
+#
+# Safety rails (added 2 Dec 2026 after three bad deploys in two days):
+# - PUBLIC_HOST already on the host is kept when a different one is derived from the arguments (a bare IP given for a
+#   host that serves a real domain broke its TLS on 1 Dec). FORCE_PUBLIC_HOST=1 overrides.
+# - Free disk is checked first (MIN_FREE_GB, default 6); dangling images are pruned once, then it aborts if still low.
+# - The image id on the host must equal the local one after the load, or the deploy aborts before touching anything.
+# - NEXT_PUBLIC_* flags are read back from the built image (/build-flags.json) and must equal the --build-arg values.
+# - The previous image stays on the host as coverpilot:previous; a failed health gate rolls back to it.
 set -euo pipefail
 
 TARGET="${1:?usage: deploy.sh <ssh-target> <public-ip-or-hostname> [env-file]}"
 HOST_ARG="${2:?usage: deploy.sh <ssh-target> <public-ip-or-hostname> [env-file]}"
 ENV_FILE="${3:-omni_browse/.env.local}"
-PLATFORM="${PLATFORM:-linux/amd64}"
-TAG="coverpilot:${PLATFORM#linux/}"
 REMOTE_DIR="${REMOTE_DIR:-coverpilot}"
 SSH_OPTS="${SSH_OPTS:-}"
 GCP_SA_KEY="${GCP_SA_KEY:-}"
+MIN_FREE_GB="${MIN_FREE_GB:-6}"
+FORCE_PUBLIC_HOST="${FORCE_PUBLIC_HOST:-0}"
 if [ -n "$GCP_SA_KEY" ] && [ ! -f "$GCP_SA_KEY" ]; then echo "GCP_SA_KEY not found: $GCP_SA_KEY" >&2; exit 1; fi
 
 cd "$(dirname "$0")/.."
 [ -f "$ENV_FILE" ] || { echo "env file not found: $ENV_FILE" >&2; exit 1; }
-
-if [[ "$HOST_ARG" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then PUBLIC_HOST="${HOST_ARG}.sslip.io"; else PUBLIC_HOST="$HOST_ARG"; fi
 
 # shellcheck disable=SC2086
 ssh_() { ssh $SSH_OPTS "$TARGET" "$@"; }
@@ -42,12 +49,76 @@ ssh_ 'docker compose version >/dev/null 2>&1' || {
   exit 1
 }
 
+# Platform comes from the host, not a default that happens to be wrong for it.
+case "$(ssh_ uname -m)" in
+  aarch64|arm64) HOST_PLATFORM="linux/arm64" ;;
+  x86_64|amd64) HOST_PLATFORM="linux/amd64" ;;
+  *) echo "unsupported host architecture: $(ssh_ uname -m)" >&2; exit 1 ;;
+esac
+PLATFORM="${PLATFORM:-$HOST_PLATFORM}"
+if [ "$PLATFORM" != "$HOST_PLATFORM" ]; then
+  echo "PLATFORM=$PLATFORM does not match the host ($HOST_PLATFORM); it could not run the image. Aborting." >&2
+  exit 1
+fi
+TAG="coverpilot:${PLATFORM#linux/}"
+
+# Keep whatever the host already serves unless told otherwise.
+if [[ "$HOST_ARG" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then DERIVED_HOST="${HOST_ARG}.sslip.io"; else DERIVED_HOST="$HOST_ARG"; fi
+EXISTING_HOST="$(ssh_ "sed -n 's/^PUBLIC_HOST=//p' $REMOTE_DIR/.env 2>/dev/null | head -1" || true)"
+if [ -n "$EXISTING_HOST" ] && [ "$EXISTING_HOST" != "$DERIVED_HOST" ] && [ "$FORCE_PUBLIC_HOST" != "1" ]; then
+  echo "==> keeping the host's PUBLIC_HOST=$EXISTING_HOST (arguments imply $DERIVED_HOST; set FORCE_PUBLIC_HOST=1 to change it)"
+  PUBLIC_HOST="$EXISTING_HOST"
+else
+  PUBLIC_HOST="$DERIVED_HOST"
+fi
+
+free_gb() { ssh_ "df -BG --output=avail / | tail -1 | tr -dc 0-9"; }
+echo "==> checking free disk on the host (need ${MIN_FREE_GB} GB)"
+if [ "$(free_gb)" -lt "$MIN_FREE_GB" ]; then
+  echo "    low (${MIN_FREE_GB} GB needed, $(free_gb) GB free): pruning dangling images"
+  ssh_ "docker image prune -f >/dev/null"
+  if [ "$(free_gb)" -lt "$MIN_FREE_GB" ]; then
+    echo "Only $(free_gb) GB free on $TARGET after pruning; not enough to unpack the image. Free space and retry." >&2
+    exit 1
+  fi
+fi
+
 echo "==> building $TAG"
 # shellcheck disable=SC2086
 docker build --platform "$PLATFORM" -t "$TAG" ${BUILD_ARGS:-} .
 
+echo "==> checking the build flags reached the build"
+BUILT_FLAGS="$(docker run --rm --entrypoint cat "$TAG" /app/omni_browse/public/build-flags.json)"
+check_flag() { # <ARG name> <json key>
+  local want got
+  want="$(printf '%s' "${BUILD_ARGS:-}" | grep -o "$1=[^ ]*" | head -1 | cut -d= -f2- || true)"
+  [ -z "$want" ] && return 0 # not passed: the Dockerfile default stands
+  got="$(printf '%s' "$BUILT_FLAGS" | sed -n "s/.*\"$2\":\"\([^\"]*\)\".*/\1/p")"
+  if [ "$got" != "$want" ]; then
+    echo "Build flag mismatch: $1 was passed as '$want' but the image was built with '$got'. Is the ARG declared in the Dockerfile?" >&2
+    exit 1
+  fi
+}
+check_flag NEXT_PUBLIC_VOICE_TRANSPORT voiceTransport
+check_flag NEXT_PUBLIC_MODEL_PROVIDER modelProvider
+check_flag NEXT_PUBLIC_ALLOW_OWN_FILES allowOwnFiles
+echo "    $BUILT_FLAGS"
+
+echo "==> keeping the running image as coverpilot:previous for rollback"
+ssh_ "docker image inspect $TAG >/dev/null 2>&1 && docker tag $TAG coverpilot:previous || true"
+
 echo "==> sending the image (this is a few hundred MB compressed)"
 docker save "$TAG" | gzip | ssh_ "gunzip | docker load"
+
+LOCAL_ID="$(docker image inspect -f '{{.Id}}' "$TAG")"
+REMOTE_ID="$(ssh_ "docker image inspect -f '{{.Id}}' $TAG 2>/dev/null" || true)"
+if [ "$LOCAL_ID" != "$REMOTE_ID" ]; then
+  echo "The image on the host ($REMOTE_ID) is not the one just built ($LOCAL_ID): the load failed. Nothing was changed on the host." >&2
+  exit 1
+fi
+GIT_REV="$(git rev-parse --short HEAD 2>/dev/null || echo nogit)$(git diff --quiet HEAD 2>/dev/null || echo -dirty)"
+ssh_ "docker tag $TAG coverpilot:$GIT_REV" || true
+echo "    host image tagged coverpilot:$GIT_REV"
 
 echo "==> sending the stack and keys"
 # The directory is owner-only on the host; the files themselves must stay readable because the container runs as uid 10001.
@@ -74,7 +145,37 @@ ssh_ "chmod 644 $REMOTE_DIR/secrets/.env.local $REMOTE_DIR/secrets/gcp-sa.json &
 echo "==> starting"
 ssh_ "cd $REMOTE_DIR && docker compose up -d"
 
+rollback() {
+  echo "==> health gate FAILED: $1" >&2
+  if ssh_ "docker image inspect coverpilot:previous >/dev/null 2>&1"; then
+    echo "==> rolling back to coverpilot:previous" >&2
+    ssh_ "printf 'PUBLIC_HOST=%s\nCOVERPILOT_IMAGE=%s\n' '$PUBLIC_HOST' 'coverpilot:previous' > $REMOTE_DIR/.env && cd $REMOTE_DIR && docker compose up -d" >&2 || true
+  else
+    echo "No coverpilot:previous image on the host to roll back to." >&2
+  fi
+  exit 1
+}
+
+echo "==> waiting for the app to report healthy (up to 120 s)"
+healthy=""
+for _ in $(seq 1 24); do
+  status="$(ssh_ "cd $REMOTE_DIR && docker inspect -f '{{.State.Health.Status}}' \$(docker compose ps -q coverpilot)" 2>/dev/null || true)"
+  if [ "$status" = "healthy" ]; then healthy=1; break; fi
+  sleep 5
+done
+[ -n "$healthy" ] || rollback "the container did not become healthy in 120 s"
+
+echo "==> checking the public site"
+live_ok=""
+for _ in $(seq 1 12); do
+  if curl -fsS --max-time 8 "https://$PUBLIC_HOST/voice-agent/api/capacity" >/dev/null 2>&1; then live_ok=1; break; fi
+  sleep 5 # Caddy may still be getting a certificate on a first deploy
+done
+[ -n "$live_ok" ] || rollback "https://$PUBLIC_HOST/voice-agent/api/capacity did not answer"
+LIVE_FLAGS="$(curl -fsS --max-time 8 "https://$PUBLIC_HOST/build-flags.json" || true)"
+[ "$(printf '%s' "$LIVE_FLAGS" | tr -d '[:space:]')" = "$(printf '%s' "$BUILT_FLAGS" | tr -d '[:space:]')" ] || rollback "the live /build-flags.json ('$LIVE_FLAGS') is not what was built"
+
 echo
 echo "Deployed. Open https://$PUBLIC_HOST (presenter view: https://$PUBLIC_HOST/presenter)"
-echo "The first request can take a few seconds while Caddy gets the certificate."
-echo "Logs: ssh $TARGET 'cd $REMOTE_DIR && docker compose logs -f'"
+echo "Live build flags: $LIVE_FLAGS"
+echo "Rollback image on the host: coverpilot:previous. Logs: ssh $TARGET 'cd $REMOTE_DIR && docker compose logs -f'"
