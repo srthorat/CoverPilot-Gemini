@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
-import { guard, LIMITS, readJsonLimited } from '@/lib/rate-limit';
+import { adminGate } from '@/lib/admin-auth';
+import { LIMITS, readJsonLimited } from '@/lib/rate-limit';
 import { getLeads } from '@/lib/leads-store';
 import { categorizeLead } from '@/lib/lead-insights';
 import { getSessionSignals } from '@/lib/telemetry-store';
@@ -13,7 +14,7 @@ import { getProvider, ProviderError } from '@/lib/provider';
  * never reach these stores in the first place), run on the cheapest model role only when a rep asks for
  * one, same as api/transcript/sentiment/route.ts.
  *
- *   POST { sessionId } + ?key=/X-Admin-Key -> { whereStopped, whatTheyWanted, assistanceNeeded,
+ *   POST { sessionId } + X-Admin-Key header -> { whereStopped, whatTheyWanted, assistanceNeeded,
  *   suggestedOpening, recommendedAction } or 404 if no lead row matches that sessionId.
  */
 
@@ -25,12 +26,8 @@ const SYSTEM = `You write a short calling brief for an outbound insurance/lendin
  "recommendedAction":"<one short phrase: e.g. call now, send a reminder, no action needed>"}`;
 
 export async function POST(req: NextRequest) {
-  const adminKey = process.env.ADMIN_KEY;
-  if (!adminKey) return Response.json({ error: 'Admin view is disabled' }, { status: 404 });
-  const supplied = req.nextUrl.searchParams.get('key') || req.headers.get('x-admin-key') || '';
-  if (supplied !== adminKey) return Response.json({ error: 'Unauthorized' }, { status: 401 });
-  const limited = guard(req, LIMITS.leads);
-  if (limited) return limited;
+  const denied = adminGate(req, LIMITS.leads);
+  if (denied) return denied;
   const read = await readJsonLimited(req, LIMITS.leads.maxBodyBytes, {});
   if (!read.ok) return read.response;
   const sessionId = typeof read.body?.sessionId === 'string' ? read.body.sessionId : '';

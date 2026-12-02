@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { adminGate } from '@/lib/admin-auth';
 import { guard, LIMITS, readJsonLimited } from '@/lib/rate-limit';
 import { getTranscript, recordTurn } from '@/lib/transcript-store';
 
@@ -9,7 +10,7 @@ import { getTranscript, recordTurn } from '@/lib/transcript-store';
  *   POST  { sessionId, sender: 'user' | 'agent', role?, text }  -> recordTurn, same open/rate-limited shape
  *         as /api/telemetry; the customer-facing app sends one line per turn.
  *   GET   ?sessionId=...  -> that session's lines, oldest first; refuses with 404 unless ADMIN_KEY is set,
- *         and 401 unless the caller supplies it via ?key= or X-Admin-Key, same as /api/leads.
+ *         and 401 unless the caller supplies it in the X-Admin-Key header, same as /api/leads.
  */
 
 export async function POST(req: NextRequest) {
@@ -22,12 +23,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  const adminKey = process.env.ADMIN_KEY;
-  if (!adminKey) return Response.json({ error: 'Admin view is disabled' }, { status: 404 });
-  const supplied = req.nextUrl.searchParams.get('key') || req.headers.get('x-admin-key') || '';
-  if (supplied !== adminKey) return Response.json({ error: 'Unauthorized' }, { status: 401 });
-  const limited = guard(req, LIMITS.transcript);
-  if (limited) return limited;
+  const denied = adminGate(req, LIMITS.transcript);
+  if (denied) return denied;
   const sessionId = req.nextUrl.searchParams.get('sessionId') || '';
   return Response.json({ lines: getTranscript(sessionId) }, { headers: { 'Cache-Control': 'no-store' } });
 }

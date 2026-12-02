@@ -7,6 +7,7 @@
 // brand (light background, ink text, brand red, the Velox CoverPilot mark) rather than a separate
 // admin-only theme, same as /admin/leads.
 
+import { adminHeaders, loadAdminKey, saveAdminKey } from '@/lib/admin-client';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { SessionSignals } from '@/lib/telemetry-store';
 
@@ -108,14 +109,10 @@ export default function AdminPage() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem('cp_admin_key');
-      if (stored) {
-        setKey(stored);
-        setKeyInput(stored);
-      }
-    } catch {
-      // ignore
+    const stored = loadAdminKey();
+    if (stored) {
+      setKey(stored);
+      setKeyInput(stored);
     }
   }, []);
 
@@ -124,7 +121,7 @@ export default function AdminPage() {
     let cancelled = false;
     const load = async () => {
       try {
-        const res = await fetch(`/api/telemetry?key=${encodeURIComponent(key)}`, { cache: 'no-store' });
+        const res = await fetch('/api/telemetry', { cache: 'no-store', headers: adminHeaders(key) });
         const body = await res.json();
         if (cancelled) return;
         if (!res.ok) {
@@ -140,7 +137,7 @@ export default function AdminPage() {
       // Best-effort: the leads overview is a nice-to-have on this page (its own page has the detail), so a
       // failure here never blocks or overwrites the funnel error above.
       try {
-        const res = await fetch(`/api/leads?key=${encodeURIComponent(key)}`, { cache: 'no-store' });
+        const res = await fetch('/api/leads', { cache: 'no-store', headers: adminHeaders(key) });
         if (!res.ok || cancelled) return;
         const body = (await res.json()) as { leads: Array<{ status: string; reason: string; insight?: { likelihood: string } }> };
         const leads = body.leads;
@@ -170,7 +167,7 @@ export default function AdminPage() {
   const loadTranscript = (sessionId: string) => {
     if (transcripts[sessionId] || transcriptLoading[sessionId]) return;
     setTranscriptLoading((prev) => ({ ...prev, [sessionId]: true }));
-    fetch(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}&key=${encodeURIComponent(key)}`, { cache: 'no-store' })
+    fetch(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`, { cache: 'no-store', headers: adminHeaders(key) })
       .then((res) => res.json())
       .then((body: { lines?: TranscriptLine[] }) => setTranscripts((prev) => ({ ...prev, [sessionId]: body.lines ?? [] })))
       .catch(() => setTranscripts((prev) => ({ ...prev, [sessionId]: [] })))
@@ -182,9 +179,9 @@ export default function AdminPage() {
   const rateSentiment = (sessionId: string) => {
     if (sentimentLoading[sessionId]) return;
     setSentimentLoading((prev) => ({ ...prev, [sessionId]: true }));
-    fetch(`/api/transcript/sentiment?key=${encodeURIComponent(key)}`, {
+    fetch('/api/transcript/sentiment', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: adminHeaders(key, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ sessionId }),
     })
       .then((res) => res.json())
@@ -198,11 +195,7 @@ export default function AdminPage() {
   const unlock = () => {
     const trimmed = keyInput.trim();
     if (!trimmed) return;
-    try {
-      localStorage.setItem('cp_admin_key', trimmed);
-    } catch {
-      // ignore
-    }
+    saveAdminKey(trimmed);
     setKey(trimmed);
   };
 

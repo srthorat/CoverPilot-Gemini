@@ -18,7 +18,7 @@ async function unlock(page: Page, key: string) {
 }
 
 async function leadsFor(page: Page, match: (l: Record<string, any>) => boolean): Promise<Record<string, any> | undefined> {
-  const res = await page.request.get(`/api/leads?key=${encodeURIComponent(ADMIN_KEY!)}`);
+  const res = await page.request.get('/api/leads', { headers: { 'x-admin-key': ADMIN_KEY! } });
   expect(res.ok()).toBeTruthy();
   const body = (await res.json()) as { leads: Array<Record<string, any>> };
   return body.leads.find(match);
@@ -254,11 +254,11 @@ test.describe('admin pages', () => {
     await admin.getByTestId('leads-filter').selectOption('all');
     await expect(row).toBeVisible();
 
-    const before = (await (await page.request.get(`/api/leads?key=${encodeURIComponent(ADMIN_KEY!)}`)).json()).exportLog.length;
+    const before = (await (await page.request.get('/api/leads', { headers: { 'x-admin-key': ADMIN_KEY! } })).json()).exportLog.length;
     const [download] = await Promise.all([admin.waitForEvent('download'), admin.getByTestId('export-csv-button').click()]);
     expect(await download.path()).toBeTruthy();
     await expect
-      .poll(async () => (await (await page.request.get(`/api/leads?key=${encodeURIComponent(ADMIN_KEY!)}`)).json()).exportLog.length, {
+      .poll(async () => (await (await page.request.get('/api/leads', { headers: { 'x-admin-key': ADMIN_KEY! } })).json()).exportLog.length, {
         timeout: 10_000,
       })
       .toBeGreaterThan(before);

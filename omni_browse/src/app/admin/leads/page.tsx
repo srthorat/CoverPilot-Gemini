@@ -7,6 +7,7 @@
 // app's own brand (light background, ink text, brand red, the Velox CoverPilot mark) rather than a
 // separate admin-only theme, same as /admin.
 
+import { adminHeaders, loadAdminKey, saveAdminKey } from '@/lib/admin-client';
 import { Fragment, useEffect, useRef, useState } from 'react';
 
 interface TimelineEvent {
@@ -259,14 +260,10 @@ export default function AdminLeadsPage() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem('cp_admin_key');
-      if (stored) {
-        setKey(stored);
-        setKeyInput(stored);
-      }
-    } catch {
-      // ignore
+    const stored = loadAdminKey();
+    if (stored) {
+      setKey(stored);
+      setKeyInput(stored);
     }
   }, []);
 
@@ -275,7 +272,7 @@ export default function AdminLeadsPage() {
     let cancelled = false;
     const load = async () => {
       try {
-        const res = await fetch(`/api/leads?key=${encodeURIComponent(key)}`, { cache: 'no-store' });
+        const res = await fetch('/api/leads', { cache: 'no-store', headers: adminHeaders(key) });
         const body = await res.json();
         if (cancelled) return;
         if (!res.ok) {
@@ -304,7 +301,7 @@ export default function AdminLeadsPage() {
   const loadTranscript = (sessionId: string) => {
     if (transcripts[sessionId] || transcriptLoading[sessionId]) return;
     setTranscriptLoading((prev) => ({ ...prev, [sessionId]: true }));
-    fetch(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}&key=${encodeURIComponent(key)}`, { cache: 'no-store' })
+    fetch(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`, { cache: 'no-store', headers: adminHeaders(key) })
       .then((res) => res.json())
       .then((body: { lines?: TranscriptLine[] }) => setTranscripts((prev) => ({ ...prev, [sessionId]: body.lines ?? [] })))
       .catch(() => setTranscripts((prev) => ({ ...prev, [sessionId]: [] })))
@@ -323,9 +320,9 @@ export default function AdminLeadsPage() {
             : l
         ) ?? prev
     );
-    fetch(`/api/leads?key=${encodeURIComponent(key)}`, {
+    fetch('/api/leads', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: adminHeaders(key, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ sessionId, ...patch }),
     }).catch(() => {
       // best-effort; the next 10s poll reconciles from the server if this write was lost
@@ -355,9 +352,9 @@ export default function AdminLeadsPage() {
   const logExport = (count: number) => {
     const entry: ExportLogEntry = { ts: Date.now(), count, client: 'you' };
     setExportLog((prev) => [entry, ...prev].slice(0, 20));
-    fetch(`/api/leads?key=${encodeURIComponent(key)}`, {
+    fetch('/api/leads', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: adminHeaders(key, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ exportCount: count }),
     }).catch(() => {
       // best-effort; the next poll's server-side log still has the real entry even if this call was lost
@@ -369,9 +366,9 @@ export default function AdminLeadsPage() {
   const generateBrief = (sessionId: string) => {
     if (briefLoading[sessionId]) return;
     setBriefLoading((prev) => ({ ...prev, [sessionId]: true }));
-    fetch(`/api/leads/calling-brief?key=${encodeURIComponent(key)}`, {
+    fetch('/api/leads/calling-brief', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: adminHeaders(key, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ sessionId }),
     })
       .then((res) => res.json())
@@ -383,11 +380,7 @@ export default function AdminLeadsPage() {
   const unlock = () => {
     const trimmed = keyInput.trim();
     if (!trimmed) return;
-    try {
-      localStorage.setItem('cp_admin_key', trimmed);
-    } catch {
-      // ignore
-    }
+    saveAdminKey(trimmed);
     setKey(trimmed);
   };
 
