@@ -21,7 +21,7 @@
 # - PUBLIC_HOST already on the host is kept when a different one is derived from the arguments (a bare IP given for a
 #   host that serves a real domain broke its TLS on 1 Dec). FORCE_PUBLIC_HOST=1 overrides.
 # - Free disk is checked first (MIN_FREE_GB, default 6); dangling images are pruned once, then it aborts if still low.
-# - The image id on the host must equal the local one after the load, or the deploy aborts before touching anything.
+# - The image on the host must have the same layers as the local build after the load, or the deploy aborts before restarting.
 # - NEXT_PUBLIC_* flags are read back from the built image (/build-flags.json) and must equal the --build-arg values.
 # - The previous image stays on the host as coverpilot:previous; a failed health gate rolls back to it.
 set -euo pipefail
@@ -105,15 +105,19 @@ check_flag NEXT_PUBLIC_ALLOW_OWN_FILES allowOwnFiles
 echo "    $BUILT_FLAGS"
 
 echo "==> keeping the running image as coverpilot:previous for rollback"
-ssh_ "docker image inspect $TAG >/dev/null 2>&1 && docker tag $TAG coverpilot:previous || true"
+# From the running container, not the $TAG name: a load that was not followed by a restart (an aborted deploy) moves
+# the name to an image nothing is running, and tagging that would overwrite the real rollback target.
+ssh_ "cd $REMOTE_DIR 2>/dev/null && cid=\$(docker compose ps -q coverpilot) && [ -n \"\$cid\" ] && docker tag \$(docker inspect -f '{{.Image}}' \"\$cid\") coverpilot:previous || true"
 
 echo "==> sending the image (this is a few hundred MB compressed)"
 docker save "$TAG" | gzip | ssh_ "gunzip | docker load"
 
-LOCAL_ID="$(docker image inspect -f '{{.Id}}' "$TAG")"
-REMOTE_ID="$(ssh_ "docker image inspect -f '{{.Id}}' $TAG 2>/dev/null" || true)"
-if [ "$LOCAL_ID" != "$REMOTE_ID" ]; then
-  echo "The image on the host ($REMOTE_ID) is not the one just built ($LOCAL_ID): the load failed. Nothing was changed on the host." >&2
+# Compare the layer digests, not `.Id`: Docker Desktop (containerd store) and a classic engine report different ids for
+# identical content, which made an id comparison abort a correct load on 2 Dec 2026.
+LOCAL_LAYERS="$(docker image inspect -f '{{json .RootFS.Layers}}' "$TAG")"
+REMOTE_LAYERS="$(ssh_ "docker image inspect -f '{{json .RootFS.Layers}}' $TAG 2>/dev/null" || true)"
+if [ "$LOCAL_LAYERS" != "$REMOTE_LAYERS" ]; then
+  echo "The image on the host does not have the layers of the one just built: the load failed or was partial. Nothing else was changed on the host." >&2
   exit 1
 fi
 GIT_REV="$(git rev-parse --short HEAD 2>/dev/null || echo nogit)$(git diff --quiet HEAD 2>/dev/null || echo -dirty)"
