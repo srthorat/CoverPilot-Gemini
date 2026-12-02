@@ -13,6 +13,16 @@ import { isHarmlessAudioNote } from './agent-error';
 import { SmallWebRTCTransport } from '@pipecat-ai/small-webrtc-transport';
 import { LiveKitTransport } from '@pipecat-ai/livekit-transport';
 import { agentIsBusy, isBusyError, VOICE_BUSY_MESSAGE } from './voice-busy';
+import {
+  classifyStall,
+  describeStall,
+  pickInboundAudioStats,
+  shouldRecoverPlayback,
+  STALL_WINDOW_SAMPLES,
+  type InboundAudioStats,
+  type PlaybackSample,
+} from './audio-stall.ts';
+import { isRateLimitedError, VOICE_SLOWDOWN_MESSAGE } from './voice-reconnect.ts';
 
 // Stage-1 transport migration (docs/plans/2026-12-01-livekit-transport-migration.md): the LiveKit
 // path runs alongside the existing SmallWebRTC one, selected by this flag, so either side can be
@@ -49,6 +59,52 @@ function patchMicConstraintsForEchoCancellation() {
       audio: { ...requested, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
   };
+}
+
+// Neither Pipecat's SmallWebRTC transport nor @pipecat-ai/livekit-transport exposes the RTCPeerConnection or the
+// RTP receiver (LiveKit's Room is a private field), so the page cannot ask them for inbound-rtp stats. To read the
+// receiver for stall classification the page records the connections created from now on. This is a subclass of the
+// native constructor, installed once and only if it is not already wrapped: it adds the instance to a set and
+// changes nothing else. It has to run before a transport creates its connection, so start() installs it first.
+// Anything that cannot be tracked just leaves the stats null, which classifies as UNKNOWN rather than failing.
+const trackedPeerConnections = new Set<RTCPeerConnection>();
+let peerConnectionTracked = false;
+function trackPeerConnections() {
+  if (peerConnectionTracked || typeof window === 'undefined' || typeof window.RTCPeerConnection !== 'function') return;
+  peerConnectionTracked = true;
+  try {
+    const Native = window.RTCPeerConnection;
+    // Survives a hot reload of this module, which would otherwise wrap the wrapper.
+    if ((Native as unknown as { __coverpilotTracked?: boolean }).__coverpilotTracked) return;
+    class TrackedPeerConnection extends Native {
+      static __coverpilotTracked = true;
+      constructor(...args: ConstructorParameters<typeof RTCPeerConnection>) {
+        super(...args);
+        trackedPeerConnections.add(this);
+        this.addEventListener('connectionstatechange', () => {
+          if (this.connectionState === 'closed') trackedPeerConnections.delete(this);
+        });
+      }
+    }
+    window.RTCPeerConnection = TrackedPeerConnection;
+  } catch (e) {
+    console.warn('[voice-client] peer connection tracking unavailable; stall classification will report unknown', e);
+  }
+}
+
+/** The bot's inbound audio RTP stats from any tracked connection, or null (no connection, getStats missing, or it threw). */
+async function readInboundAudioStats(): Promise<InboundAudioStats | null> {
+  for (const pc of Array.from(trackedPeerConnections)) {
+    try {
+      if (pc.connectionState === 'closed' || typeof pc.getStats !== 'function') continue;
+      const report = await pc.getStats();
+      const found = pickInboundAudioStats(Array.from(report.values()) as unknown as Array<Record<string, unknown>>);
+      if (found) return found;
+    } catch {
+      /* a connection that cannot be read is skipped; the sample just has no stats */
+    }
+  }
+  return null;
 }
 
 export type AgentState = 'listening' | 'thinking' | 'speaking';
@@ -197,8 +253,12 @@ export class VoiceAgentClient {
   private micMuted = false;
   private botAudioTrack: MediaStreamTrack | null = null;
   private audioStallTimer: ReturnType<typeof setInterval> | null = null;
-  private lastAudioCurrentTime = -1;
-  private audioStallStrikes = 0;
+  private stallWindow: PlaybackSample[] = [];
+  private stallSampling = false;
+  private stallRecoveries = 0;
+  private stallReported = false;
+  /** One 'closed' per started client: the bot leaving and the transport dropping can both report the same end. */
+  private closedEmitted = false;
   lang: 'en' | 'hi' | 'mr';
 
   constructor(opts: VoiceAgentClientOptions) {
@@ -228,13 +288,24 @@ export class VoiceAgentClient {
 
   async start(): Promise<void> {
     this.stopped = false;
+    this.closedEmitted = false;
     patchMicConstraintsForEchoCancellation();
+    trackPeerConnections(); // before any transport creates its connection (see trackPeerConnections)
     // Say so before asking for the microphone or opening a connection when the agent is full.
     if (await agentIsBusy(VOICE_AGENT_OFFER_URL)) throw new Error(VOICE_BUSY_MESSAGE);
     // LiveKit Cloud handles ICE/TURN itself -- no need to fetch our own ICE server list for that path.
     const iceServers = USE_LIVEKIT ? [] : await fetchIceServers();
     const emit = (ev: AgentEvent) => {
       if (!this.stopped) this.opts.onEvent(ev);
+    };
+    // The session ended without the customer asking: the bot left the room, or the transport dropped. Reported once,
+    // whichever signal arrives first, so the app runs its bounded reconnect once, not twice.
+    const emitClosed = (code: number, reason: string) => {
+      this.ready = false;
+      setSpeaking(false);
+      if (this.stopped || this.connecting || this.closedEmitted) return;
+      this.closedEmitted = true;
+      emit({ type: 'closed', code, reason });
     };
     const setSpeaking = (on: boolean) => {
       if (this.speaking === on) return;
@@ -268,6 +339,15 @@ export class VoiceAgentClient {
           if (track.kind !== 'audio' || participant?.local) return;
           this.attachBotAudio(track);
         },
+        // The bot's audio track ended (it left, or was unpublished): stop playing a dead stream and stop watching it.
+        // Only the track currently attached is released, so a replacement that started first is left alone.
+        onTrackStopped: (track: MediaStreamTrack, participant?: Participant) => {
+          if (track.kind !== 'audio' || participant?.local) return;
+          if (this.botAudioTrack && this.botAudioTrack.id === track.id) this.detachBotAudio();
+        },
+        // The bot left the room while the customer is still connected: without this the page stays "listening" to
+        // nobody until the pipeline idle timeout. Reported as a closed session so the app's bounded reconnect runs.
+        onBotDisconnected: () => emitClosed(4001, 'bot-left'),
         onUserTranscript: (data: TranscriptData) => {
           emit({ type: 'user_transcript', text: data.text, final: data.final, turnId: null });
         },
@@ -335,11 +415,7 @@ export class VoiceAgentClient {
           if (isHarmlessAudioNote(text)) return; // spoken fine; Pipecat only reports an empty tail context
           emit({ type: 'error', message: text });
         },
-        onDisconnected: () => {
-          this.ready = false;
-          setSpeaking(false);
-          if (!this.stopped && !this.connecting) emit({ type: 'closed', code: 1006, reason: 'disconnected' });
-        },
+        onDisconnected: () => emitClosed(1006, 'disconnected'),
       },
     });
     // The first connection after the agent starts cold can fail ICE once (seen in logs); a fresh peer
@@ -390,6 +466,9 @@ export class VoiceAgentClient {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(sessionBody),
             });
+            // 429 = this connection is starting sessions too fast (the route's per-client limit). Retrying at once
+            // would just hit the limit again, so it is surfaced as a slow-down message and is not retried below.
+            if (res.status === 429) throw new Error(VOICE_SLOWDOWN_MESSAGE);
             if (!res.ok) throw new Error(`LiveKit session request failed: HTTP ${res.status}`);
             const { url, token } = (await res.json()) as { url: string; token: string };
             await Promise.race([client.connect({ url, token }), timeout]);
@@ -417,7 +496,7 @@ export class VoiceAgentClient {
         // The agent refuses new sessions with HTTP 503 when it is at its limit (voice-agent-py/coverpilot/capacity.py).
         // Trying again straight away cannot help, so say so plainly instead.
         const busy = isBusyError(err) || (await agentIsBusy(VOICE_AGENT_OFFER_URL));
-        const fatal = this.stopped || attempt >= MAX_ATTEMPTS || busy || mic === 'NotAllowedError' || mic === 'PermissionDeniedError';
+        const fatal = this.stopped || attempt >= MAX_ATTEMPTS || busy || isRateLimitedError(err) || mic === 'NotAllowedError' || mic === 'PermissionDeniedError';
         if (fatal) {
           this.stop();
           throw busy ? new Error(VOICE_BUSY_MESSAGE) : err;
@@ -427,25 +506,26 @@ export class VoiceAgentClient {
     }
   }
 
+  private createAudioElement(): HTMLAudioElement {
+    const el = document.createElement('audio');
+    el.autoplay = true;
+    el.setAttribute('playsinline', 'true');
+    el.style.display = 'none';
+    document.body.appendChild(el);
+    // Diagnostic-only, no behavior change: narrows a stall report (reproduced 1-2 Dec 2026 on the LiveKit transport,
+    // same symptom as the pre-existing 26 Nov one) down to "RTP kept arriving but the element stopped rendering"
+    // vs. "the element never got more audio" before guessing at a fix for either case.
+    el.addEventListener('playing', () => console.info('[voice-client] audio playing'));
+    el.addEventListener('waiting', () => console.warn('[voice-client] audio waiting'));
+    el.addEventListener('stalled', () => console.warn('[voice-client] audio element stalled event'));
+    el.addEventListener('pause', () => console.warn('[voice-client] audio paused', { currentTime: el.currentTime, ended: el.ended }));
+    el.addEventListener('ended', () => console.warn('[voice-client] audio ended'));
+    el.addEventListener('error', () => console.error('[voice-client] audio element error', el.error));
+    return el;
+  }
+
   private attachBotAudio(track: MediaStreamTrack) {
-    if (!this.audioEl) {
-      const el = document.createElement('audio');
-      el.autoplay = true;
-      el.setAttribute('playsinline', 'true');
-      el.style.display = 'none';
-      document.body.appendChild(el);
-      this.audioEl = el;
-      // Diagnostic-only, no behavior change: narrows a future stall report (reproduced 1-2 Dec 2026
-      // on the LiveKit transport, same symptom as the pre-existing 26 Nov one) down to "RTP kept
-      // arriving but the element stopped rendering" vs. "the element never got more audio" before
-      // guessing at a fix for either case.
-      el.addEventListener('playing', () => console.info('[voice-client] audio playing'));
-      el.addEventListener('waiting', () => console.warn('[voice-client] audio waiting'));
-      el.addEventListener('stalled', () => console.warn('[voice-client] audio element stalled event'));
-      el.addEventListener('pause', () => console.warn('[voice-client] audio paused', { currentTime: el.currentTime, ended: el.ended }));
-      el.addEventListener('ended', () => console.warn('[voice-client] audio ended'));
-      el.addEventListener('error', () => console.error('[voice-client] audio element error', el.error));
-    }
+    if (!this.audioEl) this.audioEl = this.createAudioElement();
     this.botAudioTrack = track;
     track.onmute = () => console.warn('[voice-client] remote bot audio track muted', { id: track.id });
     track.onunmute = () => console.info('[voice-client] remote bot audio track unmuted', { id: track.id });
@@ -458,24 +538,81 @@ export class VoiceAgentClient {
     );
   }
 
+  /** The bot's track ended: stop playing a dead stream and stop watching it. The element stays for the next track. */
+  private detachBotAudio() {
+    this.stopAudioStallWatch();
+    const el = this.audioEl;
+    if (el) {
+      try {
+        el.pause();
+        el.srcObject = null;
+      } catch {
+        /* ignore */
+      }
+    }
+    this.botAudioTrack = null;
+    console.info('[voice-client] bot audio track released');
+  }
+
+  /** A brand new element on the same track. Re-wrapping the same track in the same element (the old recovery)
+   * does not restart a stuck media pipeline; a fresh element gets a fresh one. */
+  private replaceAudioElement(track: MediaStreamTrack) {
+    const old = this.audioEl;
+    const fresh = this.createAudioElement();
+    this.audioEl = fresh;
+    if (old) {
+      try {
+        old.pause();
+        old.srcObject = null;
+        old.remove();
+      } catch {
+        /* ignore */
+      }
+    }
+    fresh.srcObject = new MediaStream([track]);
+    void fresh.play().then(
+      () => console.info('[voice-client] replacement audio element playing'),
+      (error) => console.error('[voice-client] replacement audio element play() failed', error),
+    );
+  }
+
   // A live WebRTC remote audio track can silently stall -- stop delivering sound with no error, no
   // 'ended'/'mute' event, nothing -- while the sender has no idea anything went wrong (reported live,
   // 26 Nov 2026: the backend's own TTSStoppedFrame/token accounting showed a clean, full-length reply,
-  // but playback audibly stopped seconds in). Root-caused as far as static analysis can go: the track
-  // was attached exactly once (not replaced mid-session) and nothing in this app explicitly pauses it
-  // outside intentional stop()/interrupt() paths. Rather than guess further, detect and recover: while
-  // the backend says the bot is speaking, poll whether the <audio> element's playback position is
-  // actually advancing; if it visibly stalls, force a fresh bind of the same track, which is the known
-  // mitigation for this class of WebRTC playback stall.
+  // but playback audibly stopped seconds in). While the backend says the bot is speaking, sample once a second the
+  // element's playback clock AND the RTP receiver's inbound audio counters, and classify (see audio-stall.ts):
+  //   TRANSPORT  bytes stopped arriving -> reported, not "fixed"; the session-ended path decides what happens next.
+  //   RENDER     bytes keep arriving but the element is not advancing -> replace the element, at most twice per utterance.
+  //   UNKNOWN    no readable stats (Safari/Firefox differences) -> same bounded replacement the old watcher attempted.
   private startAudioStallWatch() {
     this.stopAudioStallWatch();
-    this.lastAudioCurrentTime = this.audioEl?.currentTime ?? -1;
-    this.audioStallStrikes = 0;
-    this.audioStallTimer = setInterval(() => {
-      const el = this.audioEl;
-      const track = this.botAudioTrack;
-      if (!el || !track) return;
-      const diagnostics = {
+    this.audioStallTimer = setInterval(() => void this.sampleAudioHealth(), 1000);
+  }
+
+  private async sampleAudioHealth() {
+    if (this.stallSampling) return; // a slow getStats() must not pile up samples
+    const el = this.audioEl;
+    const track = this.botAudioTrack;
+    if (!el || !track) return;
+    this.stallSampling = true;
+    try {
+      const stats = await readInboundAudioStats();
+      // The session may have ended, or the element been replaced, while getStats() was pending.
+      if (this.audioStallTimer === null || this.audioEl !== el) return;
+      const sample: PlaybackSample = {
+        atMs: Date.now(),
+        currentTime: el.currentTime,
+        paused: el.paused,
+        ended: el.ended,
+        trackLive: track.readyState === 'live',
+        stats,
+      };
+      this.stallWindow.push(sample);
+      if (this.stallWindow.length > STALL_WINDOW_SAMPLES) this.stallWindow.shift();
+      const verdict = this.stallWindow.length >= STALL_WINDOW_SAMPLES ? classifyStall(this.stallWindow) : 'healthy';
+      // console.debug, not .log -- hidden by default in most consoles, so this per-second timeline stays available
+      // for a real investigation (filter the console on "playback health") without being noisy in normal use.
+      console.debug('[voice-client] playback health', {
         currentTime: el.currentTime,
         paused: el.paused,
         ended: el.ended,
@@ -484,27 +621,28 @@ export class VoiceAgentClient {
         trackReadyState: track.readyState,
         trackMuted: track.muted,
         trackEnabled: track.enabled,
-      };
-      const progressing = el.currentTime > this.lastAudioCurrentTime;
-      // console.debug, not .log -- hidden by default in most consoles, so this per-second timeline
-      // stays available for a real investigation (filter the console on "playback health") without
-      // being noisy during normal use.
-      console.debug('[voice-client] playback health', { ...diagnostics, progressing, strikes: this.audioStallStrikes });
-      if (progressing) {
-        this.lastAudioCurrentTime = el.currentTime;
-        this.audioStallStrikes = 0;
+        verdict,
+        ...(stats ?? { stats: 'unavailable' }),
+      });
+      if (verdict === 'healthy') {
+        this.stallReported = false;
         return;
       }
-      if (track.readyState !== 'live') return; // nothing to recover once the track itself has ended
-      this.audioStallStrikes += 1;
-      // Two consecutive stalled checks (~2s of no playback progress while the bot should be speaking)
-      // before acting, so normal brief pauses in generation never trigger a needless rebind.
-      if (this.audioStallStrikes < 2) return;
-      this.audioStallStrikes = 0;
-      console.warn('[voice-client] bot audio stalled while speaking; rebinding the remote track', diagnostics);
-      el.srcObject = new MediaStream([track]);
-      void el.play().catch((error) => console.error('[voice-client] rebind play() failed', error));
-    }, 1000);
+      if (!this.stallReported) {
+        this.stallReported = true;
+        console.warn('[voice-client] bot audio stall', describeStall(verdict, this.stallWindow));
+      }
+      if (!shouldRecoverPlayback(verdict, this.stallRecoveries)) return;
+      this.stallRecoveries += 1;
+      console.info('[voice-client] replacing the audio element', { verdict, attempt: this.stallRecoveries });
+      this.replaceAudioElement(track);
+      this.stallWindow = []; // judge the new element on its own samples
+      this.stallReported = false;
+    } catch (e) {
+      console.warn('[voice-client] playback health sample failed', e); // never let the watcher throw into the page
+    } finally {
+      this.stallSampling = false;
+    }
   }
 
   private stopAudioStallWatch() {
@@ -512,6 +650,9 @@ export class VoiceAgentClient {
       clearInterval(this.audioStallTimer);
       this.audioStallTimer = null;
     }
+    this.stallWindow = [];
+    this.stallRecoveries = 0; // per utterance: the next startAudioStallWatch() starts a fresh allowance
+    this.stallReported = false;
   }
 
   private send(type: string, data?: Record<string, unknown>) {

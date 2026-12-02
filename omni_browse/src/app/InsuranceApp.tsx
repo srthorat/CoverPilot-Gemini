@@ -26,6 +26,7 @@ const IDLE_DISCONNECT_MS = 180_000; // the live voice session ends after 3 minut
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { guidanceToReplay, languageSwitchLine } from '@/lib/guidance-replay';
 import { VoiceAgentClient, type AgentEvent, type AgentAction, type VoicePersona, type EnglishAccent, type CaseRecord } from '@/lib/voice-client';
+import { decideReconnect, RECONNECT_BACKOFF_MS } from '@/lib/voice-reconnect';
 import { MaskedIdField, maskAadhaar, maskPan, maskMobile } from '@/components/MaskedIdField';
 import { PresenterPanel, describeFieldAction, type SessionStats, type TurnRecord, type TurnMarks } from '@/components/PresenterPanel';
 import { toJpeg } from 'html-to-image';
@@ -550,6 +551,10 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const isSpeakingRef = useRef<boolean>(false);
   const isListeningRef = useRef<boolean>(false);
   const isCoBrowsingConnectedRef = useRef<boolean>(false);
+  // Bounded reconnect after a voice session ended on its own (see scheduleVoiceReconnect).
+  const reconnectAttemptRef = useRef<number>(0);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const voiceReadyAtRef = useRef<number>(0);
   // Bumped on every connect/disconnect/abort so a cursor action queued in one session can
   // detect, at each await point, that the session it was queued for is no longer live and
   // bail out instead of animating a cursor or applying state after the session has ended.
@@ -1094,6 +1099,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   // Disconnect the WebRTC session
   const disconnectCoBrowsingSession = (reason?: 'idle') => {
     cobrowseEpochRef.current += 1;
+    // Ending the session on purpose (or giving up on it) cancels any reconnect that was waiting its turn.
+    if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+    reconnectTimerRef.current = null;
+    reconnectAttemptRef.current = 0;
+    voiceReadyAtRef.current = 0;
     track('voice_session_ended', { step: activeStep, lang: selectedLanguage, meta: { reason: reason || 'manual' } });
     setIsCoBrowsingConnected(false);
     setIsScreenSharing(false);
@@ -1524,6 +1534,36 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const markLastTurn = (key: keyof TurnMarks) =>
     patchLastTurn((last) => (last.marks?.[key] != null ? {} : { marks: { ...last.marks, [key]: Date.now() } }));
 
+  // Gives up on the voice session with a readable message and returns the page to its idle state, where "Accept and
+  // start co-browsing" works again. Used when reconnecting cannot help (busy, slow-down, denied mic) or ran out of tries.
+  const giveUpVoiceReconnect = (message: string) => {
+    setMicPermissionError(message);
+    setChatMessages((prev) => [...prev, { sender: 'agent', text: message, time: stampNow(), spoken: false }]);
+    disconnectCoBrowsingSession(); // also clears the pending timer and the attempt counter
+  };
+
+  // The voice session ended without the customer asking (the bot left the room, or the transport dropped). Retries on
+  // the schedule in voice-reconnect.ts (1 s, 2 s, 4 s) and then gives up, rather than reconnecting forever. A busy (503)
+  // or slow-down (429) answer is shown as that and is not retried. `failure` is the message of a failed restart
+  // attempt, or null for the session that just ended; `notice` is what the customer is told while waiting.
+  const scheduleVoiceReconnect = (failure: string | null, notice: string) => {
+    if (!isCoBrowsingConnectedRef.current) return; // the customer ended it themselves: never reconnect
+    if (reconnectTimerRef.current) return; // one attempt is already waiting
+    const decision = decideReconnect(reconnectAttemptRef.current, failure);
+    if (decision.action === 'stop') {
+      giveUpVoiceReconnect(decision.message);
+      return;
+    }
+    reconnectAttemptRef.current = decision.attempt + 1;
+    setMicPermissionError(`${notice} Reconnecting (attempt ${decision.attempt + 1} of ${RECONNECT_BACKOFF_MS.length})…`);
+    reconnectTimerRef.current = setTimeout(async () => {
+      reconnectTimerRef.current = null;
+      if (!isCoBrowsingConnectedRef.current || isListeningRef.current) return;
+      const error = await startVoiceListening();
+      if (error) scheduleVoiceReconnect(error, notice);
+    }, decision.delayMs);
+  };
+
   const handleAgentEvent = (ev: AgentEvent) => {
     if (ev.type === 'user_transcript' || ev.type === 'user_turn' || ev.type === 'interrupt') lastActivityRef.current = Date.now();
     switch (ev.type) {
@@ -1546,6 +1586,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         setVoiceTelemetry((t) => ({ ...t, asrModel: ev.sttModel, lastError: null }));
         agentRef.current?.sendScreenState(latestRef.current.screenState());
         welcomeRef.current.ready = true;
+        voiceReadyAtRef.current = Date.now();
         maybeSpeakAgentWelcome();
         break;
       case 'state':
@@ -1727,10 +1768,12 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         setSpeakingState(false);
         setVoiceThinking(false);
         if (isCoBrowsingConnectedRef.current) {
-          setMicPermissionError(`Voice agent disconnected (${ev.code}). Reconnecting…`);
-          setTimeout(() => {
-            if (isCoBrowsingConnectedRef.current && !isListeningRef.current) void startVoiceListening();
-          }, 1000);
+          // A session that ran for a while before dropping starts a fresh allowance; one that drops right after
+          // it came up (a flapping bot) keeps spending the same three attempts instead of looping forever.
+          const ranStably = voiceReadyAtRef.current > 0 && Date.now() - voiceReadyAtRef.current > 30_000;
+          voiceReadyAtRef.current = 0;
+          if (ranStably) reconnectAttemptRef.current = 0;
+          scheduleVoiceReconnect(null, ev.reason === 'bot-left' ? 'The voice assistant left the call.' : `Voice agent disconnected (${ev.code}).`);
         }
         break;
     }
