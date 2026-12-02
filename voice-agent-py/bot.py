@@ -29,6 +29,7 @@ os.environ.setdefault("LOGURU_DIAGNOSE", "False")
 import asyncio
 import json
 import re
+import uuid
 from pathlib import Path
 
 from loguru import logger
@@ -57,13 +58,15 @@ from pipecat.processors.aggregators.llm_response_universal import (
 from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 from pipecat.processors.frameworks.rtvi.observer import RTVIObserver, RTVIObserverParams
 from pipecat.processors.frameworks.rtvi.processor import RTVIProcessor
+from fastapi import Request
 from pipecat.runner.types import RunnerArguments
 from pipecat.runner.utils import create_transport
 from pipecat.services.openai.llm import OpenAILLMService
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 
 from coverpilot import cases
-from coverpilot.capacity import CapMiddleware, SessionCap, max_sessions_from_env
+from coverpilot.capacity import BUSY_MESSAGE, CapMiddleware, SessionCap, max_sessions_from_env
+from coverpilot.livekit_guard import ClientLimiter, RateLimited, SessionBusy, client_key, join_deadline_from_env, run_until_done_or_unjoined
 from coverpilot.config import Settings
 from coverpilot.diag import install_diag_signal, schedule_release, start_memory_trim
 from coverpilot.google_tts import GoogleRestTTSService
@@ -769,12 +772,19 @@ async def bot(runner_args: RunnerArguments):
 
 
 async def _bot(runner_args: RunnerArguments):
+    from pipecat.audio.filters.rnnoise_filter import RNNoiseFilter
+
     transport_params = {
         "webrtc": lambda: TransportParams(
             audio_in_enabled=True,
             audio_out_enabled=True,
             audio_in_sample_rate=AUDIO_IN_RATE,
             audio_out_sample_rate=AUDIO_OUT_RATE,
+            # Free, local, no API key (Mozilla/Xiph RNNoise via pyrnnoise) -- background noise
+            # suppression on the customer's mic input before it reaches VAD/Gemini. Does not
+            # address the separate bot-voice-echo false-interruption issue (see pipecat#1771);
+            # it only reduces false VAD triggers from steady background noise.
+            audio_in_filter=RNNoiseFilter(),
         ),
     }
     transport = await create_transport(runner_args, transport_params)
@@ -795,10 +805,136 @@ async def _bot(runner_args: RunnerArguments):
     )
 
 
-def _default_ice_servers() -> str:
-    """ICE servers for the bot's own peer connection, from the shared env
-    (TURN_URLS / TURN_USERNAME / TURN_CREDENTIAL, same values /api/ice-servers
-    gives the browser). Without them the bot only offers host candidates."""
+# LiveKit Cloud transport (Stage 1 migration, docs/plans/2026-12-01-livekit-transport-migration.md).
+# Runs alongside the existing SmallWebRTC /api/offer path during the transition -- not a replacement
+# yet. Each session gets its own LiveKit room; the bot joins it as a participant from this same
+# process (self-managed per-room task, not LiveKit's hosted Agents dispatcher), same pattern already
+# proven in production by the livekit-realtime-voice-agent reference repo.
+#
+# The route is anonymous and each call starts a paid model session, so (audit SEC-1, REL-1, REL-2):
+#   - a per-client rate and concurrency limit (coverpilot/livekit_guard.py ClientLimiter),
+#   - a join deadline: a bot whose browser never joins is cancelled, freeing its slot, instead of holding it for
+#     the 30 minute pipeline idle timeout,
+#   - the bot's own LiveKit disconnect and any crash inside run_bot end the session cleanly instead of leaving a
+#     silent dead session.
+_livekit_room_tasks: dict[str, asyncio.Task] = {}
+_LIVEKIT_LIMITER = ClientLimiter.from_env()
+
+
+def _body_str(body: dict, key: str, default: str | None = None) -> str | None:
+    value = body.get(key)
+    return value if isinstance(value, str) and 0 < len(value) <= 128 else default
+
+
+async def _run_livekit_session(transport: BaseTransport, room_name: str, client: str, **run_bot_kwargs) -> None:
+    """Runs one LiveKit-backed session to completion, with the same SessionCap bookkeeping the
+    SmallWebRTC path's `bot()` wrapper does, plus cleanup of the room's task-tracking entry."""
+    SESSION_CAP.started()
+    install_diag_signal()
+    joined = asyncio.Event()
+    bot_dropped = False
+    work = asyncio.ensure_future(run_bot(transport, None, **run_bot_kwargs))
+
+    @transport.event_handler("on_participant_connected")
+    async def _on_participant_connected(_transport, _participant_id):
+        joined.set()
+
+    @transport.event_handler("on_disconnected")
+    async def _on_bot_disconnected(_transport):
+        # The bot's own connection to the room ended. Nothing more can be said or heard, so end the session
+        # instead of leaving the pipeline running against a dead transport.
+        nonlocal bot_dropped
+        if not work.done():
+            bot_dropped = True
+            work.cancel()
+
+    try:
+        outcome = await run_until_done_or_unjoined(work, joined, join_deadline_from_env())
+        if outcome == "no_join":
+            logger.warning(f"[livekit] no participant joined {room_name} within {join_deadline_from_env():.0f}s; session cancelled")
+    except asyncio.CancelledError:
+        if not bot_dropped:
+            raise
+        logger.warning(f"[livekit] the bot's connection to {room_name} dropped; session ended")
+    except Exception:
+        logger.exception(f"[livekit] session {room_name} crashed")
+    finally:
+        SESSION_CAP.finished()
+        schedule_release()
+        _LIVEKIT_LIMITER.release(client, room_name)
+        _livekit_room_tasks.pop(room_name, None)
+
+
+async def _create_livekit_session(body: dict, client: str = "unknown") -> dict:
+    """Mints a fresh LiveKit room + agent/user tokens for one session, starts the bot joining that
+    room as a background task, and returns what the browser needs to join it with LiveKit's client SDK.
+
+    Raises RateLimited when this client is over its limit and SessionBusy when the agent is at MAX_SESSIONS
+    (CapMiddleware only covers POST /api/offer, so this path checks SessionCap itself). Any other exception is a
+    real fault and must not be reported as 'busy'.
+    """
+    from pipecat.audio.filters.rnnoise_filter import RNNoiseFilter
+    from pipecat.runner.livekit import generate_session_tokens, livekit_credentials
+    from pipecat.transports.livekit.transport import LiveKitParams, LiveKitTransport
+
+    room_name = f"coverpilot-{uuid.uuid4().hex[:12]}"
+    _LIVEKIT_LIMITER.admit(client, room_name)  # raises RateLimited
+    if not SESSION_CAP.try_admit():
+        _LIVEKIT_LIMITER.release(client, room_name)
+        raise SessionBusy(BUSY_MESSAGE)
+    try:
+        url, api_key, api_secret = livekit_credentials()
+        # A random id for the tokens: the customer id must not become part of the participant identity (audit SEC-13).
+        agent_token, user_token = generate_session_tokens(room_name, uuid.uuid4().hex, api_key, api_secret)
+
+        transport = LiveKitTransport(
+            url=url,
+            token=agent_token,
+            room_name=room_name,
+            params=LiveKitParams(
+                audio_in_enabled=True,
+                audio_out_enabled=True,
+                audio_in_sample_rate=AUDIO_IN_RATE,
+                audio_out_sample_rate=AUDIO_OUT_RATE,
+                audio_in_filter=RNNoiseFilter(),
+            ),
+        )
+        prior_turns = body.get("priorTurns")
+        run_kwargs = dict(
+            lang=normalise_lang(_body_str(body, "lang"), os.getenv("COVERPILOT_LANG")),
+            persona=_body_str(body, "persona", "veena"),
+            accent=_body_str(body, "accent", "in"),
+            customer_id=_body_str(body, "customerId"),
+            auto_welcome=body.get("autoWelcome", True) is not False,
+            prior_turns=prior_turns if isinstance(prior_turns, list) else None,
+            tts_provider="meta-mms" if body.get("ttsProvider") == "meta-mms" and os.getenv("ENABLE_MMS_TTS") == "1" else "google",
+            industry="lending" if body.get("industry") == "lending" else "insurance",
+        )
+        logger.info(f"[livekit session] room={room_name} body={safe_keys({k: v for k, v in body.items() if k != 'customerId'})}")
+        task = asyncio.create_task(_run_livekit_session(transport, room_name, client, **run_kwargs))
+        _livekit_room_tasks[room_name] = task
+    except Exception:
+        SESSION_CAP.release_pending()
+        _LIVEKIT_LIMITER.release(client, room_name)
+        raise
+    return {"url": url, "token": user_token, "room_name": room_name}
+
+
+ICE_SERVERS_TTL_SECONDS = 86400  # Cloudflare credential lifetime we request each mint
+ICE_SERVERS_REFRESH_SECONDS = 6 * 3600  # re-mint well inside the TTL so a slow refresh cycle never lets one expire
+
+# The one SmallWebRTCRequestHandler pipecat's runner builds at start-up (captured by
+# _patch_webrtc_request_handler), so _start_ice_servers_refresh can push freshly minted
+# ICE servers into it later. Pipecat does not expose that instance any other way.
+_webrtc_handler_box: list = [None]
+
+
+def _mint_ice_servers() -> list[dict]:
+    """Fresh ICE servers: public STUN plus Cloudflare Realtime TURN (minted now) or static
+    TURN_* env values. Call again before ICE_SERVERS_TTL_SECONDS is up -- a minted Cloudflare
+    credential that is never refreshed expires silently, and every TURN channel-bind after that
+    fails with STUN 401, which was live production behaviour (confirmed 30 Nov 2026): the bot's
+    media path kept dying mid-session, and each reconnect replayed the welcome greeting."""
     servers: list[dict] = [{"urls": "stun:stun.l.google.com:19302"}]
     key_id, token = os.getenv("CLOUDFLARE_TURN_KEY_ID"), os.getenv("CLOUDFLARE_TURN_API_TOKEN")
     if key_id and token:
@@ -807,15 +943,14 @@ def _default_ice_servers() -> str:
 
             req = urllib.request.Request(
                 f"https://rtc.live.cloudflare.com/v1/turn/keys/{key_id}/credentials/generate-ice-servers",
-                data=json.dumps({"ttl": 86400}).encode(),
+                data=json.dumps({"ttl": ICE_SERVERS_TTL_SECONDS}).encode(),
                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "User-Agent": "coverpilot-agent/1.0"},
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=8) as res:
                 minted = json.load(res).get("iceServers") or []
             if minted:
-                # Credentials last 24 h and are minted once at start-up: restart the container daily on a long run.
-                return json.dumps(servers + minted)
+                return servers + minted
         except Exception as e:
             logger.warning(f"[ice] Cloudflare TURN credentials failed ({type(e).__name__} {getattr(e, 'code', '')}); using STUN and any static TURN values")
     urls = [u.strip() for u in (os.getenv("TURN_URLS") or "").split(",") if u.strip()]
@@ -826,7 +961,74 @@ def _default_ice_servers() -> str:
         if os.getenv("TURN_CREDENTIAL"):
             entry["credential"] = os.getenv("TURN_CREDENTIAL")
         servers.append(entry)
-    return json.dumps(servers)
+    return servers
+
+
+def _default_ice_servers() -> str:
+    """ICE servers for the bot's own peer connection at process start-up, from the shared env
+    (TURN_URLS / TURN_USERNAME / TURN_CREDENTIAL, same values /api/ice-servers gives the
+    browser). Without them the bot only offers host candidates. _start_ice_servers_refresh keeps
+    a minted Cloudflare credential current for the rest of the process's life."""
+    return json.dumps(_mint_ice_servers())
+
+
+def _patch_webrtc_request_handler() -> None:
+    """Wrap pipecat's SmallWebRTCRequestHandler so the single instance its runner constructs at
+    start-up registers itself in _webrtc_handler_box, giving _start_ice_servers_refresh something
+    to call update_ice_servers() on later. Same monkeypatch style as _patch_offer_request_model."""
+    import pipecat.transports.smallwebrtc.request_handler as rh
+
+    _Base = rh.SmallWebRTCRequestHandler
+
+    class _CapturingSmallWebRTCRequestHandler(_Base):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            _webrtc_handler_box[0] = self
+
+    rh.SmallWebRTCRequestHandler = _CapturingSmallWebRTCRequestHandler
+
+
+def _refresh_ice_servers_once(handler, mint=None) -> int:
+    """Mint fresh ICE servers and hand them to pipecat's SmallWebRTCRequestHandler. Returns how many were set.
+
+    SmallWebRTCConnection.__init__ accepts only List[str] or List[RTCIceServer]: a bare dict fails its isinstance
+    check and raises TypeError on the next /api/offer, taking down every new connection and reconnect until a
+    restart (hit live, 1 Dec 2026, from this refresher). So each entry is wrapped, as pipecat's own start-up path
+    does, and the result is checked against that same contract before it replaces the working list: a bad mint
+    raises here, the caller logs it, and the previous servers stay in place. (The check is the isinstance contract
+    itself, not a trial SmallWebRTCConnection, which would open a peer connection that nothing closes.)"""
+    from aiortc.rtcconfiguration import RTCIceServer
+
+    fresh = [RTCIceServer(**server) for server in (mint or _mint_ice_servers)()]
+    if not all(isinstance(s, RTCIceServer) for s in fresh):
+        raise TypeError("refreshed ICE servers are not all RTCIceServer instances")
+    handler.update_ice_servers(fresh or None)
+    return len(fresh)
+
+
+def _start_ice_servers_refresh(interval_seconds: float = ICE_SERVERS_REFRESH_SECONDS) -> "threading.Thread":
+    """Re-mint ICE servers on a daemon thread every interval_seconds and push them into the
+    running SmallWebRTCRequestHandler, so every new session (and every reconnect) always gets a
+    currently-valid TURN credential instead of whatever was minted once at container start-up."""
+    import threading
+
+    stop = threading.Event()
+
+    def loop():
+        while not stop.wait(interval_seconds):
+            handler = _webrtc_handler_box[0]
+            if handler is None:
+                continue
+            try:
+                count = _refresh_ice_servers_once(handler)
+                logger.info(f"[ice] refreshed TURN credentials ({count} servers)")
+            except Exception as e:
+                logger.warning(f"[ice] periodic TURN refresh failed, keeping existing ICE servers: {type(e).__name__}: {e}")
+
+    t = threading.Thread(target=loop, name="ice-servers-refresh", daemon=True)
+    t.stop_event = stop  # type: ignore[attr-defined]
+    t.start()
+    return t
 
 
 def _patch_offer_request_model() -> None:
@@ -856,6 +1058,7 @@ def _patch_offer_request_model() -> None:
 
 if __name__ == "__main__":
     _patch_offer_request_model()
+    _patch_webrtc_request_handler()
     if os.getenv("MODEL_PROVIDER", "").lower() == "vertex":
         # Importing google.genai and pipecat's Vertex service takes about two seconds; done here, not inside the
         # first customer's session on the event loop.
@@ -873,11 +1076,44 @@ if __name__ == "__main__":
 
         return JSONResponse(SESSION_CAP.status(), headers={"Cache-Control": "no-store"})
 
+    @_runner_app.post("/api/livekit/connect")
+    async def livekit_connect(request: Request):
+        """Stage-1 LiveKit path, alongside /api/offer during the migration: mints a room + tokens,
+        starts the bot joining it, and returns what the browser's LiveKit client SDK needs to join."""
+        from fastapi.responses import JSONResponse
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        client = client_key(request.headers, request.client.host if request.client else None)
+        try:
+            result = await _create_livekit_session(body if isinstance(body, dict) else {}, client)
+        except RateLimited as e:
+            return JSONResponse(
+                {"error": "Too many voice sessions started from this connection. Please wait a moment and try again."},
+                status_code=429,
+                headers={"Cache-Control": "no-store", "Retry-After": str(e.retry_after)},
+            )
+        except SessionBusy as e:
+            return JSONResponse(
+                {"error": str(e), "busy": True, **SESSION_CAP.snapshot()},
+                status_code=503,
+                headers={"Cache-Control": "no-store", "Retry-After": "15"},
+            )
+        except Exception:
+            # A real fault (bad LiveKit credentials, transport construction): say so, without the detail, and do
+            # not call it 'busy' (audit REL-7, SEC-11).
+            logger.exception("[livekit] could not start a session")
+            return JSONResponse({"error": "The voice session could not be started."}, status_code=500, headers={"Cache-Control": "no-store"})
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
     start_memory_trim()
     logger.info(f"[capacity] at most {SESSION_CAP.limit} concurrent voice sessions (MAX_SESSIONS)")
 
     # coverpilot.config has already loaded .env and ../omni_browse/.env.local.
     os.environ.setdefault("PIPECAT_ICE_SERVERS", _default_ice_servers())
+    _start_ice_servers_refresh()
 
     # A dead peer's UDP sockets can take a second each to close in the kernel (content filters on macOS); on the asyncio
     # loop that close is handed to a thread so no other session stalls. See coverpilot/netclose.py.
