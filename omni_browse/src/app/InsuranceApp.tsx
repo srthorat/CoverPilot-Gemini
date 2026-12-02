@@ -1050,18 +1050,19 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       // user gesture), and the agent's own welcome follows once it has ended and the WebRTC
       // session is ready. The agent is told not to greet on its own (autoWelcome: false).
       welcomeRef.current = { text: welcomeMsg, lang: selectedLanguage, greetingDone: false, ready: false, spoken: false };
-      // The mic starts muted (no audio sent upstream) and stays muted until this host greeting
-      // finishes: it plays through a plain <audio> element, outside the WebRTC peer connection
-      // Chrome's AEC3 uses as its echo reference, so it is NOT covered by echo cancellation at all.
-      // Confirmed live (16, 25 Nov 2026) as a real source of the bot's opening line getting
-      // misheard as a customer interruption -- muting removes the exposure window outright,
-      // rather than relying on VAD (local or server-side) to correctly ignore the echo.
-      speakText((guardianSession ? GUARDIAN_GREETING_TEXT : GREETING_TEXT)[industry][selectedLanguage], selectedLanguage, () => {
-        welcomeRef.current.greetingDone = true;
-        maybeSpeakAgentWelcome();
-        agentRef.current?.setMicMuted(false);
-      });
-      const startError = await startVoiceListening(selectedLanguage, true);
+      // Host chime (the local /api/tts "recording") temporarily disabled, 2 Dec 2026, to stop the
+      // double announcement while debugging the separate audio-stall issue on the LiveKit path --
+      // go straight to the agent's own live welcome instead of playing both. Re-enable by restoring
+      // the speakText(...) call below (see git history) once that investigation is done.
+      //
+      // Mic muted-start/delayed-unmute logic also removed, 2 Dec 2026: tried both an immediate
+      // unmute and a 2s delayed one, same cutoff symptom either way -- mic-mute timing was not the
+      // cause, so simplified back to a plain enabled-from-the-start mic rather than keep guessing at
+      // a delay value. See voice-client.ts's audio diagnostics (startAudioStallWatch) for the actual
+      // investigation into the cutoff.
+      welcomeRef.current.greetingDone = true;
+      maybeSpeakAgentWelcome();
+      const startError = await startVoiceListening(selectedLanguage);
       if (startError) {
         abortConnect(startError);
         return;

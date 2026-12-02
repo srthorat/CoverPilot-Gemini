@@ -11,7 +11,17 @@
 import { PipecatClient, type BotReadyData, type TranscriptData, type Participant, type RTVIMessage } from '@pipecat-ai/client-js';
 import { isHarmlessAudioNote } from './agent-error';
 import { SmallWebRTCTransport } from '@pipecat-ai/small-webrtc-transport';
+import { LiveKitTransport } from '@pipecat-ai/livekit-transport';
 import { agentIsBusy, isBusyError, VOICE_BUSY_MESSAGE } from './voice-busy';
+
+// Stage-1 transport migration (docs/plans/2026-12-01-livekit-transport-migration.md): the LiveKit
+// path runs alongside the existing SmallWebRTC one, selected by this flag, so either side can be
+// rolled back to instantly without a code change. Defaults to the proven SmallWebRTC path.
+const USE_LIVEKIT = process.env.NEXT_PUBLIC_VOICE_TRANSPORT === 'livekit';
+
+/** Backend route that mints a fresh LiveKit room + tokens for one session (replaces /api/offer
+ * for the LiveKit path). Proxied the same way as VOICE_AGENT_OFFER_URL. */
+export const LIVEKIT_CONNECT_URL = process.env.NEXT_PUBLIC_LIVEKIT_CONNECT_URL || '/voice-agent/api/livekit/connect';
 
 // SmallWebRTCTransport's default media manager is DailyMediaManager (wrapping @daily-co/daily-js), not
 // WavMediaManager -- a prior version of this comment assumed the latter and called the getUserMedia
@@ -221,7 +231,8 @@ export class VoiceAgentClient {
     patchMicConstraintsForEchoCancellation();
     // Say so before asking for the microphone or opening a connection when the agent is full.
     if (await agentIsBusy(VOICE_AGENT_OFFER_URL)) throw new Error(VOICE_BUSY_MESSAGE);
-    const iceServers = await fetchIceServers();
+    // LiveKit Cloud handles ICE/TURN itself -- no need to fetch our own ICE server list for that path.
+    const iceServers = USE_LIVEKIT ? [] : await fetchIceServers();
     const emit = (ev: AgentEvent) => {
       if (!this.stopped) this.opts.onEvent(ev);
     };
@@ -235,7 +246,7 @@ export class VoiceAgentClient {
     };
 
     const build = () => new PipecatClient({
-      transport: new SmallWebRTCTransport({ iceServers, waitForICEGathering: false }),
+      transport: USE_LIVEKIT ? new LiveKitTransport() : new SmallWebRTCTransport({ iceServers, waitForICEGathering: false }),
       enableMic: !this.micMuted,
       enableCam: false,
       callbacks: {
@@ -359,25 +370,35 @@ export class VoiceAgentClient {
         const timeout = new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('The voice connection timed out')), CONNECT_TIMEOUT_MS);
         });
+        // Same session body either way; only how it reaches the agent differs (SmallWebRTC's
+        // offer/answer handshake carries it as requestData, LiveKit's room+token are minted by
+        // our own /api/livekit/connect route first).
+        const sessionBody = {
+          lang: this.lang,
+          persona: this.opts.voice,
+          accent: this.opts.accent,
+          ttsProvider: this.opts.ttsProvider === 'meta-mms' ? 'meta-mms' : 'google',
+          customerId: this.opts.customerId || null,
+          priorTurns: this.opts.priorTurns || [],
+          autoWelcome: this.opts.autoWelcome !== false,
+          industry: this.opts.industry === 'lending' ? 'lending' : 'insurance',
+        };
         try {
-          await Promise.race([
-            client.connect({
-              webrtcRequestParams: {
-                endpoint: VOICE_AGENT_OFFER_URL,
-                requestData: {
-                  lang: this.lang,
-                  persona: this.opts.voice,
-                  accent: this.opts.accent,
-                  ttsProvider: this.opts.ttsProvider === 'meta-mms' ? 'meta-mms' : 'google',
-                  customerId: this.opts.customerId || null,
-                  priorTurns: this.opts.priorTurns || [],
-                  autoWelcome: this.opts.autoWelcome !== false,
-                  industry: this.opts.industry === 'lending' ? 'lending' : 'insurance',
-                },
-              },
-            }),
-            timeout,
-          ]);
+          if (USE_LIVEKIT) {
+            const res = await fetch(LIVEKIT_CONNECT_URL, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(sessionBody),
+            });
+            if (!res.ok) throw new Error(`LiveKit session request failed: HTTP ${res.status}`);
+            const { url, token } = (await res.json()) as { url: string; token: string };
+            await Promise.race([client.connect({ url, token }), timeout]);
+          } else {
+            await Promise.race([
+              client.connect({ webrtcRequestParams: { endpoint: VOICE_AGENT_OFFER_URL, requestData: sessionBody } }),
+              timeout,
+            ]);
+          }
         } finally {
           clearTimeout(timer);
         }
@@ -414,10 +435,27 @@ export class VoiceAgentClient {
       el.style.display = 'none';
       document.body.appendChild(el);
       this.audioEl = el;
+      // Diagnostic-only, no behavior change: narrows a future stall report (reproduced 1-2 Dec 2026
+      // on the LiveKit transport, same symptom as the pre-existing 26 Nov one) down to "RTP kept
+      // arriving but the element stopped rendering" vs. "the element never got more audio" before
+      // guessing at a fix for either case.
+      el.addEventListener('playing', () => console.info('[voice-client] audio playing'));
+      el.addEventListener('waiting', () => console.warn('[voice-client] audio waiting'));
+      el.addEventListener('stalled', () => console.warn('[voice-client] audio element stalled event'));
+      el.addEventListener('pause', () => console.warn('[voice-client] audio paused', { currentTime: el.currentTime, ended: el.ended }));
+      el.addEventListener('ended', () => console.warn('[voice-client] audio ended'));
+      el.addEventListener('error', () => console.error('[voice-client] audio element error', el.error));
     }
     this.botAudioTrack = track;
+    track.onmute = () => console.warn('[voice-client] remote bot audio track muted', { id: track.id });
+    track.onunmute = () => console.info('[voice-client] remote bot audio track unmuted', { id: track.id });
+    track.onended = () => console.error('[voice-client] remote bot audio track ended', { id: track.id });
+    console.info('[voice-client] attaching bot audio track', { id: track.id, readyState: track.readyState, muted: track.muted, enabled: track.enabled });
     this.audioEl.srcObject = new MediaStream([track]);
-    void this.audioEl.play().catch(() => {});
+    void this.audioEl.play().then(
+      () => console.info('[voice-client] initial audio play() succeeded'),
+      (error) => console.error('[voice-client] initial audio play() failed', error),
+    );
   }
 
   // A live WebRTC remote audio track can silently stall -- stop delivering sound with no error, no
@@ -436,20 +474,36 @@ export class VoiceAgentClient {
     this.audioStallTimer = setInterval(() => {
       const el = this.audioEl;
       const track = this.botAudioTrack;
-      if (!el || !track || track.readyState !== 'live') return;
-      if (el.currentTime > this.lastAudioCurrentTime) {
+      if (!el || !track) return;
+      const diagnostics = {
+        currentTime: el.currentTime,
+        paused: el.paused,
+        ended: el.ended,
+        readyState: el.readyState,
+        networkState: el.networkState,
+        trackReadyState: track.readyState,
+        trackMuted: track.muted,
+        trackEnabled: track.enabled,
+      };
+      const progressing = el.currentTime > this.lastAudioCurrentTime;
+      // console.debug, not .log -- hidden by default in most consoles, so this per-second timeline
+      // stays available for a real investigation (filter the console on "playback health") without
+      // being noisy during normal use.
+      console.debug('[voice-client] playback health', { ...diagnostics, progressing, strikes: this.audioStallStrikes });
+      if (progressing) {
         this.lastAudioCurrentTime = el.currentTime;
         this.audioStallStrikes = 0;
         return;
       }
+      if (track.readyState !== 'live') return; // nothing to recover once the track itself has ended
       this.audioStallStrikes += 1;
       // Two consecutive stalled checks (~2s of no playback progress while the bot should be speaking)
       // before acting, so normal brief pauses in generation never trigger a needless rebind.
       if (this.audioStallStrikes < 2) return;
       this.audioStallStrikes = 0;
-      console.warn('[voice-client] bot audio stalled while speaking; rebinding the remote track');
+      console.warn('[voice-client] bot audio stalled while speaking; rebinding the remote track', diagnostics);
       el.srcObject = new MediaStream([track]);
-      void el.play().catch(() => {});
+      void el.play().catch((error) => console.error('[voice-client] rebind play() failed', error));
     }, 1000);
   }
 
