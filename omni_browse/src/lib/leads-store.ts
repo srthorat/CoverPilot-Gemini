@@ -8,7 +8,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export type CallStatus = 'pending' | 'contacted' | 'callback';
+// 'converted' is deliberately not a CallStatus value: a lead that actually paid shows as "Converted" by
+// reading `status` instead (the one source of truth for a real conversion), so the two can't disagree.
+export type CallStatus = 'pending' | 'contacted' | 'callback' | 'not_interested' | 'unreachable';
 
 export interface LeadRecord {
   sessionId: string;
@@ -26,12 +28,17 @@ export interface LeadRecord {
   capturedAt: number;
   resumedAt?: number;
   convertedAt?: number;
-  // Outbound-calling workflow, set by the admin leads page (updateLeadWorkflow), never by the customer-facing
-  // app. 'converted' isn't a callStatus value: a lead that actually paid shows as "Converted" by reading
-  // `status` instead, so the two can't silently disagree.
+  // Outbound-calling workflow, set by the admin leads page (updateLeadWorkflow), never by the customer-facing app.
   callStatus: CallStatus;
   assignedTo: string;
   notes: string;
+  /** How many times an outcome has been recorded for this lead (any callStatus change away from 'pending') --
+   * a call that reached voicemail and one that got a "call me later" both count, same as a real CRM would. */
+  callAttempts: number;
+  /** When callAttempts last increased. */
+  lastCallAt?: number;
+  /** A scheduled callback time the rep set, or undefined if none is scheduled. */
+  callbackAt?: number;
 }
 
 const MAX_LEADS = 2000; // POST has no auth (only rate limiting), so a flood of fake leads could in principle
@@ -40,7 +47,7 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const DRAFT_ID = /^NXP-[A-HJKMNP-Z2-9]{8}$/;
 const MOBILE = /^[6-9]\d{9}$/;
-const CALL_STATUSES: CallStatus[] = ['pending', 'contacted', 'callback'];
+const CALL_STATUSES: CallStatus[] = ['pending', 'contacted', 'callback', 'not_interested', 'unreachable'];
 
 let leads = new Map<string, LeadRecord>();
 let loaded = false;
@@ -82,6 +89,7 @@ function loadFromDisk(): void {
             callStatus: CALL_STATUSES.includes(r.callStatus) ? r.callStatus : 'pending',
             assignedTo: typeof r.assignedTo === 'string' ? r.assignedTo : '',
             notes: typeof r.notes === 'string' ? r.notes : '',
+            callAttempts: typeof r.callAttempts === 'number' && Number.isFinite(r.callAttempts) ? r.callAttempts : 0,
           });
         }
       } catch {
@@ -164,6 +172,9 @@ export function recordLead(input: {
     callStatus: existing?.callStatus ?? 'pending',
     assignedTo: existing?.assignedTo ?? '',
     notes: existing?.notes ?? '',
+    callAttempts: existing?.callAttempts ?? 0,
+    lastCallAt: existing?.lastCallAt,
+    callbackAt: existing?.callbackAt,
   };
   leads.set(sessionId, record);
   if (leads.size > MAX_LEADS) evictOldest();
@@ -201,8 +212,16 @@ export function markLeadStatus(input: { draftId?: unknown; status?: unknown }): 
  * called by the customer-facing app, so the API route gates it behind ADMIN_KEY unlike recordLead/
  * markLeadStatus. Propagates to every row sharing the target's draftId, same reasoning as markLeadStatus:
  * a resume-in-another-browser split shouldn't leave a second row's call status stuck out of sync. A no-op
- * (false) if sessionId doesn't match any row; fields left out of input are left unchanged. */
-export function updateLeadWorkflow(input: { sessionId?: unknown; callStatus?: unknown; assignedTo?: unknown; notes?: unknown }): boolean {
+ * (false) if sessionId doesn't match any row; fields left out of input are left unchanged. Setting
+ * callbackAt to null clears a scheduled callback; leaving it out of input leaves it untouched. Any actual
+ * change to callStatus away from 'pending' counts as one more call attempt and bumps lastCallAt. */
+export function updateLeadWorkflow(input: {
+  sessionId?: unknown;
+  callStatus?: unknown;
+  assignedTo?: unknown;
+  notes?: unknown;
+  callbackAt?: unknown;
+}): boolean {
   loadFromDisk();
   const sessionId = typeof input.sessionId === 'string' ? input.sessionId : '';
   if (!SESSION_ID.test(sessionId)) return false;
@@ -212,14 +231,22 @@ export function updateLeadWorkflow(input: { sessionId?: unknown; callStatus?: un
   const callStatus = CALL_STATUSES.includes(input.callStatus as CallStatus) ? (input.callStatus as CallStatus) : undefined;
   const assignedTo = typeof input.assignedTo === 'string' ? input.assignedTo.trim().slice(0, 60) : undefined;
   const notes = typeof input.notes === 'string' ? input.notes.slice(0, 500) : undefined;
+  const callbackAtGiven = 'callbackAt' in input;
+  const callbackAt = input.callbackAt === null ? undefined : typeof input.callbackAt === 'number' && Number.isFinite(input.callbackAt) ? input.callbackAt : undefined;
 
+  const now = Date.now();
   const rows = target.draftId ? [...leads.values()].filter((r) => r.draftId === target.draftId) : [target];
   for (const existing of rows) {
+    const callStatusChanged = callStatus !== undefined && callStatus !== existing.callStatus;
+    const countsAsAttempt = callStatusChanged && callStatus !== 'pending';
     const record: LeadRecord = {
       ...existing,
       callStatus: callStatus ?? existing.callStatus,
       assignedTo: assignedTo ?? existing.assignedTo,
       notes: notes ?? existing.notes,
+      callAttempts: countsAsAttempt ? existing.callAttempts + 1 : existing.callAttempts,
+      lastCallAt: countsAsAttempt ? now : existing.lastCallAt,
+      callbackAt: callbackAtGiven ? callbackAt : existing.callbackAt,
     };
     leads.set(record.sessionId, record);
     appendToDisk(record);
@@ -232,8 +259,66 @@ export function getLeads(): LeadRecord[] {
   return [...leads.values()].sort((a, b) => lastActivity(b) - lastActivity(a));
 }
 
+export interface ExportLogEntry {
+  ts: number;
+  count: number;
+  /** Who exported, as far as this demo can tell: there is one shared ADMIN_KEY, not per-admin accounts, so
+   * this is the requester's IP/stamped client id (rate-limit.ts's clientKey), not a name. */
+  client: string;
+}
+
+const MAX_EXPORT_LOG = 200;
+let exportLog: ExportLogEntry[] = [];
+let exportLogLoaded = false;
+
+function exportLogPath(): string {
+  return path.join(dataDir(), 'export-log.jsonl');
+}
+
+function loadExportLogFromDisk(): void {
+  if (exportLogLoaded) return;
+  exportLogLoaded = true;
+  try {
+    const text = fs.readFileSync(exportLogPath(), 'utf8');
+    for (const line of text.split('\n').filter(Boolean).slice(-MAX_EXPORT_LOG)) {
+      try {
+        exportLog.push(JSON.parse(line));
+      } catch {
+        // skip a corrupt line
+      }
+    }
+  } catch {
+    // no file yet
+  }
+}
+
+/** Records one CSV export for the audit trail the outbound workflow's own safeguards call for ("restrict
+ * exports to authorized staff and maintain an export audit log"). Called from the API route, which already
+ * checked ADMIN_KEY before this -- this function itself trusts its caller. */
+export function recordExport(count: number, client: string): void {
+  loadExportLogFromDisk();
+  const entry: ExportLogEntry = { ts: Date.now(), count: Math.max(0, Math.trunc(count)), client: client.slice(0, 80) };
+  exportLog.push(entry);
+  if (exportLog.length > MAX_EXPORT_LOG) exportLog = exportLog.slice(-MAX_EXPORT_LOG);
+  try {
+    const dir = dataDir();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(exportLogPath(), `${JSON.stringify(entry)}\n`);
+  } catch (err) {
+    console.error('[leads] export-log disk write failed:', (err as Error)?.message || err);
+  }
+}
+
+/** Most recent exports first. */
+export function getExportLog(limit = 20): ExportLogEntry[] {
+  loadExportLogFromDisk();
+  return [...exportLog].reverse().slice(0, limit);
+}
+
 /** Test-only: clears the in-memory map so each test starts clean (disk is untouched). */
 export function resetLeadsForTests(): void {
   leads = new Map();
   loaded = true;
+  exportLog = [];
+  exportLogLoaded = true;
 }

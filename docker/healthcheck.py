@@ -1,4 +1,7 @@
-"""Healthy when the web app answers and the voice agent's offer endpoint is up (GET -> 405)."""
+"""Healthy when the web app answers and the voice agent reports healthy on its own /api/health (200).
+
+The agent endpoint proves the LiveKit path is configured (credentials present, a token signs) without spending anything;
+it replaced a probe of /api/offer (GET -> 405), which only showed that the legacy route existed (audit REL-5)."""
 
 import os
 import sys
@@ -16,5 +19,5 @@ def status(url: str) -> int | None:
 
 
 web = f"http://127.0.0.1:{os.environ.get('PORT', '3000')}/api/ice-servers"
-agent = f"http://127.0.0.1:{os.environ.get('AGENT_PORT', '7860')}/api/offer"
-sys.exit(0 if status(web) == 200 and status(agent) == 405 else 1)
+agent = f"http://127.0.0.1:{os.environ.get('AGENT_PORT', '7860')}/api/health"
+sys.exit(0 if status(web) == 200 and status(agent) == 200 else 1)

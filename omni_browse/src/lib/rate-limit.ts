@@ -131,4 +131,5 @@ export const LIMITS = {
   telemetry: { name: 'telemetry', perMinute: 120, maxBodyBytes: 4_000 }, // one small event per funnel step/action
   leads: { name: 'leads', perMinute: 60, maxBodyBytes: 2_000 }, // one capture/status call per pause, resume or payment
   transcript: { name: 'transcript', perMinute: 180, maxBodyBytes: 4_000 }, // one line per turn, both agents can speak quickly
+  adminFail: { name: 'admin-fail', perMinute: 10 }, // wrong admin keys only (admin-auth.ts); a real admin never spends from it
 } as const;

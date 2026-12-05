@@ -1,10 +1,54 @@
+# Glob import so a fresh host with an empty (or missing) Caddyfile.d/ still adapts cleanly: Caddy
+# only errors on a missing *exact* path, never on a glob with zero matches. Drop a .caddy file into
+# Caddyfile.d/ on the server for routing anything that isn't part of this deploy (e.g. another site
+# sharing the host) — deploy.sh only ever sends docker-compose.yml and this Caddyfile by name, so
+# Caddyfile.d/ survives every redeploy untouched.
+import Caddyfile.d/*
+
 {$PUBLIC_HOST} {
 	encode zstd gzip
+
+	# Security headers (audit SEC-6). The live site sent none of these before.
+	# - HSTS without includeSubDomains or preload: the apex domain also serves other sites, so this only pins this host.
+	# - The Content-Security-Policy is REPORT-ONLY: it logs violations in the browser console and blocks nothing. Read
+	#   the console on a real session (voice, OCR, PDF, admin) before ever turning it into an enforcing policy. What it
+	#   allows, from the code: same-origin app and API; LiveKit signalling (https/wss on *.livekit.cloud); fonts are
+	#   self-hosted by next/font; the pdf.js worker is a same-origin bundle; Next emits inline bootstrap scripts, so
+	#   script-src needs 'unsafe-inline' until nonces are added; data:/blob: for images, canvas captures and media.
+	#   WebRTC media and STUN/TURN are not governed by CSP.
+	header {
+		Strict-Transport-Security "max-age=15552000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Permissions-Policy "microphone=(self), camera=(), geolocation=(), payment=()"
+		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob: mediastream:; font-src 'self' data:; connect-src 'self' https://*.livekit.cloud wss://*.livekit.cloud; worker-src 'self' blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+	}
+	# Referrer-Policy is set once per path (two header blocks setting the same field do not override each other, the
+	# first wins): the admin pages carry personal data and may briefly show a key in the address bar, so they send no
+	# Referer at all; everything else sends the origin only to other sites.
+	@admin path /admin /admin/*
+	@notadmin not path /admin /admin/*
+	header @admin Referrer-Policy "no-referrer"
+	header @notadmin Referrer-Policy "strict-origin-when-cross-origin"
+
 	# Access log (JSON) for the traffic monitor: route, status, client address. Rolls at 50 MB, keeps two files.
+	# The admin key must never be written to it (audit SEC-4): the header it travels in now, and the old ?key= query
+	# parameter, are removed from every entry. Cookie too, for the day one is added.
 	log {
 		output file /data/access.log {
 			roll_size 50mb
 			roll_keep 2
+		}
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					delete key
+				}
+				request>headers>X-Admin-Key delete
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+			}
 		}
 	}
 	reverse_proxy coverpilot:3000

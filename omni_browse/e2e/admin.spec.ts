@@ -18,7 +18,7 @@ async function unlock(page: Page, key: string) {
 }
 
 async function leadsFor(page: Page, match: (l: Record<string, any>) => boolean): Promise<Record<string, any> | undefined> {
-  const res = await page.request.get(`/api/leads?key=${encodeURIComponent(ADMIN_KEY!)}`);
+  const res = await page.request.get('/api/leads', { headers: { 'x-admin-key': ADMIN_KEY! } });
   expect(res.ok()).toBeTruthy();
   const body = (await res.json()) as { leads: Array<Record<string, any>> };
   return body.leads.find(match);
@@ -229,5 +229,170 @@ test.describe('admin pages', () => {
     await expect(transcript).toContainText('[mobile masked]'); // the identity number never shows up raw
     await expect(transcript).not.toContainText('9876543210');
     await expect(transcript).toContainText('Accidental death is covered');
+  });
+
+  test('ADMIN-07: the leads filter narrows the table and export, and export leaves an audit log entry', async ({ page, context }) => {
+    const sessionId = `admin07-${Date.now()}`;
+    const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    const draftId = `NXP-${Array.from({ length: 8 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('')}`;
+    const leadRes = await page.request.post('/api/leads', {
+      data: { sessionId, draftId, name: 'Priya Sharma', mobile: '9876543210', step: 2, industry: 'insurance', lang: 'en' },
+    });
+    expect(leadRes.ok()).toBeTruthy();
+
+    const admin = await context.newPage();
+    await admin.goto('/admin/leads');
+    await unlock(admin, ADMIN_KEY!);
+    const row = admin.locator(`[data-testid="lead-row"][data-draft-id="${draftId}"]`);
+    await expect(row).toBeVisible({ timeout: 15_000 });
+
+    // "Pending calls" keeps a fresh, un-contacted lead; "Converted" does not.
+    await admin.getByTestId('leads-filter').selectOption('pending');
+    await expect(row).toBeVisible();
+    await admin.getByTestId('leads-filter').selectOption('converted');
+    await expect(row).toHaveCount(0);
+    await admin.getByTestId('leads-filter').selectOption('all');
+    await expect(row).toBeVisible();
+
+    const before = (await (await page.request.get('/api/leads', { headers: { 'x-admin-key': ADMIN_KEY! } })).json()).exportLog.length;
+    const [download] = await Promise.all([admin.waitForEvent('download'), admin.getByTestId('export-csv-button').click()]);
+    expect(await download.path()).toBeTruthy();
+    await expect
+      .poll(async () => (await (await page.request.get('/api/leads', { headers: { 'x-admin-key': ADMIN_KEY! } })).json()).exportLog.length, {
+        timeout: 10_000,
+      })
+      .toBeGreaterThan(before);
+  });
+
+  test('ADMIN-08: the funnel page shows every step reached and the masked transcript for a session, no live model call', async ({
+    page,
+    context,
+  }) => {
+    const sessionId = `admin08-${Date.now()}`;
+    await page.request.post('/api/telemetry', { data: { sessionId, event: 'step_reached', step: 1 } });
+    await page.request.post('/api/telemetry', { data: { sessionId, event: 'step_reached', step: 2 } });
+    await page.request.post('/api/telemetry', { data: { sessionId, event: 'guardian_opened', step: 2 } });
+    await page.request.post('/api/transcript', { data: { sessionId, sender: 'user', text: 'What riders are available?' } });
+    await page.request.post('/api/transcript', { data: { sessionId, sender: 'agent', role: 'cobrowse', text: 'Critical illness, accidental death and waiver of premium.' } });
+
+    const admin = await context.newPage();
+    await admin.goto('/admin');
+    await unlock(admin, ADMIN_KEY!);
+    const row = admin.locator('tbody tr', { hasText: sessionId.slice(0, 8) });
+    await expect(row.first()).toBeVisible({ timeout: 15_000 });
+    await row.first().click();
+
+    await expect(admin.getByText('All steps')).toBeVisible();
+    await expect(admin.getByText(/step_reached \(step 2\)/)).toBeVisible();
+    await expect(admin.getByText(/guardian_opened/).first()).toBeVisible();
+    await expect(admin.getByText(/Critical illness, accidental death/)).toBeVisible({ timeout: 15_000 });
+    // The sentiment button is present but deliberately not clicked here -- rating is a live model call,
+    // and this file's whole suite is meant to stay free of those; see api/transcript/sentiment/route.ts.
+    await expect(admin.getByRole('button', { name: 'Rate sentiment' })).toBeVisible();
+  });
+
+  test('ADMIN-09: ?resume=<code> pre-fills the proposal code and opens the resume panel, with no key included', async ({ page }) => {
+    const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    const code = `NXP-${Array.from({ length: 8 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('')}`;
+    await page.goto(`/?resume=${code}`);
+    const panelInput = page.getByTestId('vault-resume-id');
+    await expect(panelInput).toBeVisible({ timeout: 15_000 });
+    await expect(panelInput).toHaveValue(code);
+    await expect(page.getByTestId('vault-resume-key')).toHaveValue(''); // the key is never in the link
+    // The code is consumed from the URL once read, so it does not linger in the address bar.
+    expect(page.url()).not.toContain('resume=');
+  });
+
+  test('ADMIN-10: leads page offers a resume link, a category badge, and callback scheduling', async ({ page, context }) => {
+    const sessionId = `admin10-${Date.now()}`;
+    const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    const draftId = `NXP-${Array.from({ length: 8 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('')}`;
+    const leadRes = await page.request.post('/api/leads', {
+      data: { sessionId, draftId, name: 'Priya Sharma', mobile: '9876543210', step: 4, industry: 'insurance', lang: 'en' },
+    });
+    expect(leadRes.ok()).toBeTruthy();
+
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const admin = await context.newPage();
+    await admin.goto('/admin/leads');
+    await unlock(admin, ADMIN_KEY!);
+    const row = admin.locator(`[data-testid="lead-row"][data-draft-id="${draftId}"]`);
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    // Step 4 is a structural high_intent signal on its own, with no live model call involved.
+    await expect(row.getByTestId('lead-category')).toHaveText('High intent');
+
+    await row.click();
+    const detail = admin.locator('[data-testid="lead-detail"]');
+    await expect(detail).toBeVisible();
+
+    await detail.getByTestId('copy-resume-link').click();
+    await expect(detail.getByTestId('copy-resume-link')).toHaveText('Copied!');
+    const clipboard = await admin.evaluate(() => navigator.clipboard.readText());
+    expect(clipboard).toBe(`${new URL(admin.url()).origin}/?resume=${draftId}`);
+    expect(clipboard).not.toContain('key'); // never the resume key, only the code
+
+    await detail.getByTestId('lead-callback-at').fill('2027-01-15T10:30');
+    await expect(detail.getByText(/Scheduled for/)).toBeVisible();
+    await expect
+      .poll(async () => (await leadsFor(admin, (l) => l.sessionId === sessionId))?.callbackAt, { timeout: 10_000 })
+      .toBeTruthy();
+  });
+
+  test('ADMIN-11: the Kanban board sorts leads into columns by call status, and dragging a card changes it', async ({ page, context }) => {
+    const sessionId = `admin11-${Date.now()}`;
+    const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    const draftId = `NXP-${Array.from({ length: 8 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('')}`;
+    const leadRes = await page.request.post('/api/leads', {
+      data: { sessionId, draftId, name: 'Priya Sharma', mobile: '9876543210', step: 2, industry: 'insurance', lang: 'en' },
+    });
+    expect(leadRes.ok()).toBeTruthy();
+
+    const admin = await context.newPage();
+    await admin.goto('/admin/leads');
+    await unlock(admin, ADMIN_KEY!);
+    await expect(admin.getByTestId('leads-table')).toBeVisible({ timeout: 15_000 });
+
+    await admin.getByTestId('view-kanban').click();
+    const cardSelector = `[data-testid="kanban-card"][data-draft-id="${draftId}"]`;
+    const pendingColumn = admin.getByTestId('kanban-column-pending');
+    const contactedColumn = admin.getByTestId('kanban-column-contacted');
+    const card = admin.locator(cardSelector);
+    await expect(pendingColumn.locator(cardSelector)).toBeVisible({ timeout: 10_000 });
+
+    // Playwright's dragTo() drives mouse events, which this board's native HTML5 drag-and-drop (draggable +
+    // DragEvent/DataTransfer) does not reliably respond to -- dispatch the real DragEvent sequence instead,
+    // which exercises the actual onDragStart/onDrop handlers the same way a real drag does.
+    await admin.evaluate(
+      ({ cardSel, columnSel }) => {
+        const card = document.querySelector(cardSel) as HTMLElement;
+        const column = document.querySelector(columnSel) as HTMLElement;
+        const dataTransfer = new DataTransfer();
+        card.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer }));
+        column.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer }));
+        column.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+        card.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer }));
+      },
+      { cardSel: cardSelector, columnSel: '[data-testid="kanban-column-contacted"]' }
+    );
+    await expect(contactedColumn.locator(cardSelector)).toBeVisible({ timeout: 10_000 });
+    await expect
+      .poll(async () => (await leadsFor(admin, (l) => l.sessionId === sessionId))?.callStatus, { timeout: 10_000 })
+      .toBe('contacted');
+
+    // Clicking a card switches back to the table view with that row expanded, instead of duplicating the
+    // whole detail panel (notes, brief, transcript) into the board itself.
+    await card.click();
+    await expect(admin.getByTestId('leads-table')).toBeVisible();
+    await expect(admin.locator('[data-testid="lead-detail"]')).toBeVisible();
+
+    // Found live (twice): the board used to be a fixed-width horizontally-scrolling row, which left the
+    // last column (Converted) needing a scroll to reach and looking cut off at the edge. It's a responsive
+    // grid now -- assert the last column's right edge is actually within the viewport at the project's
+    // standard desktop size (playwright.config.ts), not just "scrollable to eventually".
+    await admin.getByTestId('view-kanban').click();
+    const viewportWidth = admin.viewportSize()!.width;
+    const convertedBox = await admin.getByTestId('kanban-column-converted').boundingBox();
+    expect(convertedBox).toBeTruthy();
+    expect(convertedBox!.x + convertedBox!.width).toBeLessThanOrEqual(viewportWidth);
   });
 });

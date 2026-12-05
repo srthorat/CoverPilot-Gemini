@@ -26,6 +26,7 @@ const IDLE_DISCONNECT_MS = 180_000; // the live voice session ends after 3 minut
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { guidanceToReplay, languageSwitchLine } from '@/lib/guidance-replay';
 import { VoiceAgentClient, type AgentEvent, type AgentAction, type VoicePersona, type EnglishAccent, type CaseRecord } from '@/lib/voice-client';
+import { decideReconnect, RECONNECT_BACKOFF_MS } from '@/lib/voice-reconnect';
 import { MaskedIdField, maskAadhaar, maskPan, maskMobile } from '@/components/MaskedIdField';
 import { PresenterPanel, describeFieldAction, type SessionStats, type TurnRecord, type TurnMarks } from '@/components/PresenterPanel';
 import { toJpeg } from 'html-to-image';
@@ -480,6 +481,44 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       mr: 'तुमचे सुरक्षित लाइव्ह सत्र जोडले गेले आहे. हे तुमच्या कर्ज कराराचे स्वतंत्र पुनरावलोकन आहे. या डेमोसाठी, तुम्ही तुमचा कर्ज करार अपलोड करू शकता किंवा सुरुवात करण्यासाठी सॅम्पल प्रस्तावित कर्ज करार लोड करू शकता — मग पूर्ण पुनरावलोकनासाठी Run Integrity Guardian दाबा, किंवा काहीही विचारा, मी पान क्रमांकासह उत्तर देईन.',
     },
   };
+  // The spoken greeting, one shape for both agents: welcome and name, what I will do, then the rest.
+  const BRAND: Record<'insurance' | 'lending', string> = { insurance: 'NexaSure', lending: 'Lendara' };
+  const OPENING = (who: 'omnicb' | 'guardian', industry: 'insurance' | 'lending', lang: 'en' | 'hi' | 'mr') => {
+    const b = BRAND[industry];
+    const name = who === 'omnicb' ? (lang === 'en' ? 'OmniCB Agent' : lang === 'hi' ? 'OmniCB एजेंट' : 'OmniCB एजंट') : 'Integrity Guardian';
+    return lang === 'hi' ? `${b} में आपका स्वागत है! मैं ${name} हूँ।` : lang === 'mr' ? `${b} मध्ये आपले स्वागत आहे! मी ${name} आहे.` : `Welcome to ${b}! I am ${name}.`;
+  };
+  const WHAT_I_DO: Record<'omnicb' | 'guardian', Record<'insurance' | 'lending', Record<'en' | 'hi' | 'mr', string>>> = {
+    omnicb: {
+      insurance: {
+        en: "I'll guide you through your application and fill it in with you, step by step.",
+        hi: 'मैं आपके आवेदन में आपका मार्गदर्शन करूँगा और कदम-दर-कदम आपके साथ इसे भरूँगा।',
+        mr: 'मी तुमच्या अर्जामध्ये तुम्हाला मार्गदर्शन करेन आणि टप्प्याटप्प्याने तुमच्यासोबत तो भरेन.',
+      },
+      lending: {
+        en: "I'll guide you through your loan application and fill it in with you, step by step.",
+        hi: 'मैं आपके लोन आवेदन में आपका मार्गदर्शन करूँगा और कदम-दर-कदम आपके साथ इसे भरूँगा।',
+        mr: 'मी तुमच्या कर्ज अर्जामध्ये तुम्हाला मार्गदर्शन करेन आणि टप्प्याटप्प्याने तुमच्यासोबत तो भरेन.',
+      },
+    },
+    guardian: {
+      insurance: {
+        en: "I'll review your proposed policy independently, check it against your application and the rules, and answer every question with a page number.",
+        hi: 'मैं आपकी प्रस्तावित पॉलिसी की स्वतंत्र समीक्षा करूँगा, उसे आपके आवेदन और नियमों से मिलाकर जाँचूँगा, और हर सवाल का उत्तर पृष्ठ संख्या के साथ दूँगा।',
+        mr: 'मी तुमच्या प्रस्तावित पॉलिसीचे स्वतंत्र पुनरावलोकन करेन, ती तुमच्या अर्जाशी आणि नियमांशी पडताळून पाहीन आणि प्रत्येक प्रश्नाचे उत्तर पान क्रमांकासह देईन.',
+      },
+      lending: {
+        en: "I'll review your proposed loan agreement independently, check it against your application and the rules, and answer every question with a page number.",
+        hi: 'मैं आपके प्रस्तावित लोन एग्रीमेंट की स्वतंत्र समीक्षा करूँगा, उसे आपके आवेदन और नियमों से मिलाकर जाँचूँगा, और हर सवाल का उत्तर पृष्ठ संख्या के साथ दूँगा।',
+        mr: 'मी तुमच्या प्रस्तावित कर्ज कराराचे स्वतंत्र पुनरावलोकन करेन, तो तुमच्या अर्जाशी आणि नियमांशी पडताळून पाहीन आणि प्रत्येक प्रश्नाचे उत्तर पान क्रमांकासह देईन.',
+      },
+    },
+  };
+  // The Guardian's welcome without its own "this is an independent review" sentence, which WHAT_I_DO now says.
+  const guardianRest = (industry: 'insurance' | 'lending', lang: 'en' | 'hi' | 'mr') => {
+    const parts = GUARDIAN_WELCOME_TEXT[industry][lang].split(/(?<=[.।])\s+/);
+    return [parts[0], ...parts.slice(2)].join(' ');
+  };
   // Which agent a transcript line came from decides its label; lines without a role predate the two-agent split and are OmniCB's.
   const agentLabel = (role?: 'cobrowse' | 'guardian') => (role === 'guardian' ? 'Integrity Guardian' : 'OmniCB Agent');
   // Short speaker name put in front of a live transcript line, for whichever agent is speaking right now.
@@ -550,6 +589,10 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const isSpeakingRef = useRef<boolean>(false);
   const isListeningRef = useRef<boolean>(false);
   const isCoBrowsingConnectedRef = useRef<boolean>(false);
+  // Bounded reconnect after a voice session ended on its own (see scheduleVoiceReconnect).
+  const reconnectAttemptRef = useRef<number>(0);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const voiceReadyAtRef = useRef<number>(0);
   // Bumped on every connect/disconnect/abort so a cursor action queued in one session can
   // detect, at each await point, that the session it was queued for is no longer live and
   // bail out instead of animating a cursor or applying state after the session has ended.
@@ -760,6 +803,18 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   useEffect(() => {
     if (!initialPresenter && new URLSearchParams(window.location.search).has('presenter')) setPresenterMode(true);
   }, [initialPresenter]);
+  // A rep can send ?resume=NXP-XXXXXXXX (built from a lead's own draftId, see /admin/leads) to pre-fill
+  // the proposal code on the "Resume on another device" panel and open it directly. The customer still
+  // has to type their own resume key themselves -- the key is never put in a link, so it never reaches
+  // the server or a rep's hands; this preserves the zero-knowledge guarantee vault.ts's header describes.
+  // Read after mount, same reasoning as the ?presenter effect above (avoids a hydration mismatch).
+  useEffect(() => {
+    const code = normalizeCode(new URLSearchParams(window.location.search).get('resume') || '');
+    if (!/^NXP-[A-HJKMNP-Z2-9]{8}$/.test(code)) return;
+    setRemoteId(code);
+    setShowResumePanel(true);
+    window.history.replaceState({}, '', window.location.pathname);
+  }, []);
   const devRef = useRef<boolean>(false);
   // "What the agent sees": the last frame + state actually sent to Muse Spark.
   const [agentView, setAgentView] = useState<{ frameDataUrl: string | null; sentAt: number | null; step: number | null }>({
@@ -1012,7 +1067,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       // running past the LiveTurnGuard cutoff live on 16 Nov 2026 (twice: a 40s cut, then again past the tightened
       // 12s one). The memory summary already lands as a text-only chat bubble just below, so skip the spoken line
       // on Vertex and let the customer's first real turn start the conversation.
-      const welcomeMsg = guardianSession && !resuming
+      const welcomeBody = guardianSession && !resuming
         ? GUARDIAN_WELCOME_TEXT[industry][selectedLanguage]
         : resuming
         ? MODEL_PROVIDER_PUBLIC === 'vertex'
@@ -1037,19 +1092,31 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
       // Two greetings, in order: the host line plays at once through /api/tts (the click is the
       // user gesture), and the agent's own welcome follows once it has ended and the WebRTC
       // session is ready. The agent is told not to greet on its own (autoWelcome: false).
+      // The host line's opening ("Welcome to NexaSure! I am OmniCB Agent.") leads the one spoken greeting for the
+      // co-browse agent; the body's own "Welcome!" is dropped so it is not said twice. The Guardian's welcome
+      // already introduces itself, and a resume line stays as it is.
+      // Welcome and name, then what the agent will do, then the rest. A resume line stays as it is.
+      const welcomeMsg = resuming
+        ? welcomeBody
+        : guardianSession
+        ? `${OPENING('guardian', industry, selectedLanguage)} ${WHAT_I_DO.guardian[industry][selectedLanguage]} ${guardianRest(industry, selectedLanguage)}`
+        : `${OPENING('omnicb', industry, selectedLanguage)} ${WHAT_I_DO.omnicb[industry][selectedLanguage]} ${welcomeBody.replace(/^(Welcome!|नमस्ते!|नमस्कार!)\s*/, '')}`;
       welcomeRef.current = { text: welcomeMsg, lang: selectedLanguage, greetingDone: false, ready: false, spoken: false };
-      // The mic starts muted (no audio sent upstream) and stays muted until this host greeting
-      // finishes: it plays through a plain <audio> element, outside the WebRTC peer connection
-      // Chrome's AEC3 uses as its echo reference, so it is NOT covered by echo cancellation at all.
-      // Confirmed live (16, 25 Nov 2026) as a real source of the bot's opening line getting
-      // misheard as a customer interruption -- muting removes the exposure window outright,
-      // rather than relying on VAD (local or server-side) to correctly ignore the echo.
-      speakText((guardianSession ? GUARDIAN_GREETING_TEXT : GREETING_TEXT)[industry][selectedLanguage], selectedLanguage, () => {
-        welcomeRef.current.greetingDone = true;
-        maybeSpeakAgentWelcome();
-        agentRef.current?.setMicMuted(false);
-      });
-      const startError = await startVoiceListening(selectedLanguage, true);
+      // Host chime (the local /api/tts "recording") temporarily disabled, 2 Dec 2026, to stop the
+      // double announcement while debugging the separate audio-stall issue on the LiveKit path --
+      // go straight to the agent's own live welcome instead of playing both. Re-enable by restoring
+      // the speakText(...) call below (see git history) once that investigation is done.
+      //
+      // Mic muted-start/delayed-unmute logic also removed, 2 Dec 2026: tried both an immediate
+      // unmute and a 2s delayed one, same cutoff symptom either way -- mic-mute timing was not the
+      // cause, so simplified back to a plain enabled-from-the-start mic rather than keep guessing at
+      // a delay value. See voice-client.ts's audio diagnostics (startAudioStallWatch) for the actual
+      // investigation into the cutoff.
+      // One greeting only: the host line's words ("Welcome to NexaSure! I am OmniCB Agent.") are the opening of the
+      // agent's own spoken welcome (welcomeMsg above), so there is no separate recording and no second audio.
+      welcomeRef.current.greetingDone = true;
+      maybeSpeakAgentWelcome();
+      const startError = await startVoiceListening(selectedLanguage);
       if (startError) {
         abortConnect(startError);
         return;
@@ -1072,7 +1139,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   // so a resume after an idle pause or a dropped connection keeps its context.
   const recentTurns = () => {
     const turns = chatRef.current
-      .filter((m) => m.text && !/^(Live session|Welcome to NexaSure|Voice agent)/.test(m.text) && !PROVIDER_ERROR_LINE.test(m.text))
+      .filter((m) => m.text && !/^(Live session|Welcome to NexaSure|Welcome to Lendara|Voice agent)/.test(m.text) && !PROVIDER_ERROR_LINE.test(m.text))
       .slice(-12)
       .map((m) => ({ role: m.sender, text: m.text.slice(0, 400) }));
     return turns.some((t) => t.role === 'user') ? turns : [];
@@ -1081,6 +1148,11 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   // Disconnect the WebRTC session
   const disconnectCoBrowsingSession = (reason?: 'idle') => {
     cobrowseEpochRef.current += 1;
+    // Ending the session on purpose (or giving up on it) cancels any reconnect that was waiting its turn.
+    if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+    reconnectTimerRef.current = null;
+    reconnectAttemptRef.current = 0;
+    voiceReadyAtRef.current = 0;
     track('voice_session_ended', { step: activeStep, lang: selectedLanguage, meta: { reason: reason || 'manual' } });
     setIsCoBrowsingConnected(false);
     setIsScreenSharing(false);
@@ -1511,6 +1583,36 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
   const markLastTurn = (key: keyof TurnMarks) =>
     patchLastTurn((last) => (last.marks?.[key] != null ? {} : { marks: { ...last.marks, [key]: Date.now() } }));
 
+  // Gives up on the voice session with a readable message and returns the page to its idle state, where "Accept and
+  // start co-browsing" works again. Used when reconnecting cannot help (busy, slow-down, denied mic) or ran out of tries.
+  const giveUpVoiceReconnect = (message: string) => {
+    setMicPermissionError(message);
+    setChatMessages((prev) => [...prev, { sender: 'agent', text: message, time: stampNow(), spoken: false }]);
+    disconnectCoBrowsingSession(); // also clears the pending timer and the attempt counter
+  };
+
+  // The voice session ended without the customer asking (the bot left the room, or the transport dropped). Retries on
+  // the schedule in voice-reconnect.ts (1 s, 2 s, 4 s) and then gives up, rather than reconnecting forever. A busy (503)
+  // or slow-down (429) answer is shown as that and is not retried. `failure` is the message of a failed restart
+  // attempt, or null for the session that just ended; `notice` is what the customer is told while waiting.
+  const scheduleVoiceReconnect = (failure: string | null, notice: string) => {
+    if (!isCoBrowsingConnectedRef.current) return; // the customer ended it themselves: never reconnect
+    if (reconnectTimerRef.current) return; // one attempt is already waiting
+    const decision = decideReconnect(reconnectAttemptRef.current, failure);
+    if (decision.action === 'stop') {
+      giveUpVoiceReconnect(decision.message);
+      return;
+    }
+    reconnectAttemptRef.current = decision.attempt + 1;
+    setMicPermissionError(`${notice} Reconnecting (attempt ${decision.attempt + 1} of ${RECONNECT_BACKOFF_MS.length})…`);
+    reconnectTimerRef.current = setTimeout(async () => {
+      reconnectTimerRef.current = null;
+      if (!isCoBrowsingConnectedRef.current || isListeningRef.current) return;
+      const error = await startVoiceListening();
+      if (error) scheduleVoiceReconnect(error, notice);
+    }, decision.delayMs);
+  };
+
   const handleAgentEvent = (ev: AgentEvent) => {
     if (ev.type === 'user_transcript' || ev.type === 'user_turn' || ev.type === 'interrupt') lastActivityRef.current = Date.now();
     switch (ev.type) {
@@ -1533,6 +1635,7 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         setVoiceTelemetry((t) => ({ ...t, asrModel: ev.sttModel, lastError: null }));
         agentRef.current?.sendScreenState(latestRef.current.screenState());
         welcomeRef.current.ready = true;
+        voiceReadyAtRef.current = Date.now();
         maybeSpeakAgentWelcome();
         break;
       case 'state':
@@ -1714,10 +1817,12 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
         setSpeakingState(false);
         setVoiceThinking(false);
         if (isCoBrowsingConnectedRef.current) {
-          setMicPermissionError(`Voice agent disconnected (${ev.code}). Reconnecting…`);
-          setTimeout(() => {
-            if (isCoBrowsingConnectedRef.current && !isListeningRef.current) void startVoiceListening();
-          }, 1000);
+          // A session that ran for a while before dropping starts a fresh allowance; one that drops right after
+          // it came up (a flapping bot) keeps spending the same three attempts instead of looping forever.
+          const ranStably = voiceReadyAtRef.current > 0 && Date.now() - voiceReadyAtRef.current > 30_000;
+          voiceReadyAtRef.current = 0;
+          if (ranStably) reconnectAttemptRef.current = 0;
+          scheduleVoiceReconnect(null, ev.reason === 'bot-left' ? 'The voice assistant left the call.' : `Voice agent disconnected (${ev.code}).`);
         }
         break;
     }
@@ -4032,8 +4137,8 @@ export function InsuranceApp({ initialPresenter = false }: { initialPresenter?: 
                           sender: 'agent',
                           role: 'guardian',
                           text: industry === 'lending'
-                            ? 'Integrity Guardian: independent review of your proposed loan agreement. I read the document, check it against your application and the rules, and answer every question with a page reference. I never change your application. Load a loan agreement and press Run Integrity Guardian, or connect the live voice session to ask me directly.'
-                            : 'Integrity Guardian: independent review of your proposed policy. I read the document, check it against your application and the rules, and answer every question with a page reference. I never change your application. Load a policy and press Run Integrity Guardian, or connect the live voice session to ask me directly.',
+                            ? `${OPENING('guardian', 'lending', 'en')} ${WHAT_I_DO.guardian.lending.en} Load a loan agreement and press Run Integrity Guardian, or connect the live voice session to ask me directly.`
+                            : `${OPENING('guardian', 'insurance', 'en')} ${WHAT_I_DO.guardian.insurance.en} Load a policy and press Run Integrity Guardian, or connect the live voice session to ask me directly.`,
                           time: 'Just now',
                         },
                       ]);

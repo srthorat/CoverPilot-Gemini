@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getLeads, markLeadStatus, recordLead, resetLeadsForTests, updateLeadWorkflow } from './leads-store.ts';
+import { getExportLog, getLeads, markLeadStatus, recordExport, recordLead, resetLeadsForTests, updateLeadWorkflow } from './leads-store.ts';
 
 beforeEach(() => {
   resetLeadsForTests();
@@ -127,4 +127,61 @@ test('once any row for a draftId is converted, a later recordLead for that draft
   const rows = getLeads().filter((r) => r.draftId === 'NXP-7KQ2M9XD');
   assert.equal(rows.length, 1); // the second recordLead call never created a row for s2
   assert.equal(rows[0].status, 'converted');
+});
+
+test('recordExport appends to the audit log, most recent first', () => {
+  recordExport(3, '203.0.113.1');
+  recordExport(7, '203.0.113.2');
+  const log = getExportLog();
+  assert.equal(log.length, 2);
+  assert.deepEqual([log[0].count, log[1].count], [7, 3]); // most recent first
+  assert.equal(log[0].client, '203.0.113.2');
+});
+
+test('getExportLog respects its limit', () => {
+  for (let i = 0; i < 5; i++) recordExport(i, 'client');
+  assert.equal(getExportLog(2).length, 2);
+});
+
+test('a new lead starts with zero call attempts and no scheduled callback', () => {
+  recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en' });
+  const l = getLeads()[0];
+  assert.equal(l.callAttempts, 0);
+  assert.equal(l.lastCallAt, undefined);
+  assert.equal(l.callbackAt, undefined);
+});
+
+test('updateLeadWorkflow counts an attempt (and bumps lastCallAt) only when callStatus actually changes away from pending', () => {
+  recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en' });
+  updateLeadWorkflow({ sessionId: 's1', callStatus: 'unreachable' });
+  let l = getLeads()[0];
+  assert.equal(l.callAttempts, 1);
+  assert.ok(l.lastCallAt);
+
+  // Setting it to the SAME value again is not a new attempt.
+  updateLeadWorkflow({ sessionId: 's1', callStatus: 'unreachable' });
+  assert.equal(getLeads()[0].callAttempts, 1);
+
+  updateLeadWorkflow({ sessionId: 's1', callStatus: 'callback' });
+  assert.equal(getLeads()[0].callAttempts, 2);
+
+  // An update that only touches notes, with no callStatus change, never counts as an attempt.
+  updateLeadWorkflow({ sessionId: 's1', notes: 'left a voicemail' });
+  assert.equal(getLeads()[0].callAttempts, 2);
+});
+
+test('updateLeadWorkflow schedules and clears a callback', () => {
+  recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en' });
+  const at = Date.now() + 86_400_000;
+  updateLeadWorkflow({ sessionId: 's1', callbackAt: at });
+  assert.equal(getLeads()[0].callbackAt, at);
+
+  updateLeadWorkflow({ sessionId: 's1', callbackAt: null });
+  assert.equal(getLeads()[0].callbackAt, undefined);
+});
+
+test('updateLeadWorkflow accepts the two new outcome values', () => {
+  recordLead({ sessionId: 's1', name: 'Priya Sharma', mobile: '', step: 1, industry: 'insurance', lang: 'en' });
+  assert.equal(updateLeadWorkflow({ sessionId: 's1', callStatus: 'not_interested' }), true);
+  assert.equal(getLeads()[0].callStatus, 'not_interested');
 });

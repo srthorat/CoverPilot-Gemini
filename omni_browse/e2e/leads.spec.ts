@@ -12,7 +12,7 @@ import { fillStep1, startNewPolicy } from './helpers';
 const ADMIN_KEY = process.env.ADMIN_KEY;
 
 async function statusOf(page: Page, draftId: string): Promise<string | undefined> {
-  const res = await page.request.get(`/api/leads?key=${encodeURIComponent(ADMIN_KEY!)}`);
+  const res = await page.request.get('/api/leads', { headers: { 'x-admin-key': ADMIN_KEY! } });
   expect(res.ok()).toBeTruthy();
   const body = (await res.json()) as { leads: Array<{ draftId?: string; status: string; name: string; mobile: string }> };
   return body.leads.find((l) => l.draftId === draftId)?.status;
@@ -32,7 +32,7 @@ test('LEAD-01: pause captures a lead, resuming elsewhere updates it, paying conv
   await page.getByRole('button', { name: 'I have saved the key' }).click();
 
   await expect.poll(() => statusOf(page, draftId), { timeout: 15_000 }).toBe('paused');
-  const afterPause = await page.request.get(`/api/leads?key=${encodeURIComponent(ADMIN_KEY!)}`).then((r) => r.json());
+  const afterPause = await page.request.get('/api/leads', { headers: { 'x-admin-key': ADMIN_KEY! } }).then((r) => r.json());
   const pausedLead = afterPause.leads.find((l: { draftId?: string }) => l.draftId === draftId);
   expect(pausedLead.name).toBe('Priya Sharma');
   expect(pausedLead.mobile).toBe('9876543210');

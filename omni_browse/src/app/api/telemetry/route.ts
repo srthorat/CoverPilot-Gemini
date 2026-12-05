@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { adminGate } from '@/lib/admin-auth';
 import { guard, LIMITS, readJsonLimited } from '@/lib/rate-limit';
 import { getSummary, recordEvent } from '@/lib/telemetry-store';
 
@@ -10,7 +11,7 @@ import { getSummary, recordEvent } from '@/lib/telemetry-store';
  *
  *   POST  record one event
  *   GET   the admin summary; refuses with 404 unless ADMIN_KEY is set in the environment, and with 401
- *         unless the caller supplies it via ?key= or X-Admin-Key, so the endpoint is closed by default
+ *         unless the caller supplies it in the X-Admin-Key header (never the URL, see lib/admin-auth.ts), so the endpoint is closed by default
  *         on a public demo host rather than open to anyone who finds the URL.
  */
 
@@ -24,11 +25,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  const adminKey = process.env.ADMIN_KEY;
-  if (!adminKey) return Response.json({ error: 'Admin view is disabled' }, { status: 404 });
-  const supplied = req.nextUrl.searchParams.get('key') || req.headers.get('x-admin-key') || '';
-  if (supplied !== adminKey) return Response.json({ error: 'Unauthorized' }, { status: 401 });
-  const limited = guard(req, LIMITS.telemetry);
-  if (limited) return limited;
+  const denied = adminGate(req, LIMITS.telemetry);
+  if (denied) return denied;
   return Response.json(getSummary(), { headers: { 'Cache-Control': 'no-store' } });
 }
